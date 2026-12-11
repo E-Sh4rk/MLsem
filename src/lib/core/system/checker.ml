@@ -105,9 +105,9 @@ let rec typeof' env annot (id,e) =
     let t1 = typeof env annot1 e1 in
     let t2 = typeof env annot2 e2 in
     app t1 t2 res
-  | Operation (_, e), AOp (t1, annot, res) ->
+  | Operation (_, e), AOp (ts, s, annot, res) ->
     let t2 = typeof env annot e in
-    app t1 t2 res
+    app (subst_ts s ts) t2 res
   | Projection (p, e), AProj annot ->
     let dom = domain_of_proj p Ty.any in
     let check ty = Ty.leq ty dom in

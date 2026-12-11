@@ -8,6 +8,7 @@ let pp_mvarset fmt vs =
     (Format.pp_print_list ~pp_sep TVar.pp) tvs
     (if tvs <> [] && rvs <> [] then ", " else "")
     (Format.pp_print_list ~pp_sep RVar.pp) rvs
+let pp_subst fmt _ = Format.pp_print_string fmt "_"
 
 module Annot = struct
   type branch = BType of t | BSkip
@@ -18,12 +19,12 @@ module Annot = struct
   [@@deriving show]
   and a =
   | AValue of GTy.t
-  | AVar of Subst.t [@printer fun fmt _ -> Format.fprintf fmt "_"]
+  | AVar of (Subst.t [@printer pp_subst])
   | AConstruct of t list
   | ALet of t * (MVarSet.t [@printer pp_mvarset]) (* generalized *) * part
   | ALet' of t * (MVarSet.t [@printer pp_mvarset]) (* generalized *) * t
   | AApp of t * t * Ty.t (* result *)
-  | AOp of GTy.t * t * Ty.t (* result *)
+  | AOp of TyScheme.t * (Subst.t [@printer pp_subst]) * t * Ty.t (* result *)
   | AProj of t
   | ACast of GTy.t * t
   | ACoerce of GTy.t * t
@@ -45,7 +46,8 @@ module Annot = struct
       | ALet (t, gen, ps) -> ALet (aux t, gen, List.map (fun (ty, t) -> Subst.apply s ty, Option.map aux t) ps)
       | ALet' (t1, gen, t2) -> ALet' (aux t1, gen, aux t2)
       | AApp (t1, t2, ty) -> AApp (aux t1, aux t2, Subst.apply s ty)
-      | AOp (gty, t, ty) -> AOp (GTy.substitute s gty, aux t, Subst.apply s ty)
+      | AOp (ts, s', t, ty) ->
+        AOp (TyScheme.substitute s ts, Subst.compose_restr s s', aux t, Subst.apply s ty)
       | AProj t -> AProj (aux t)
       | ACast (ty, t) -> ACast (GTy.substitute s ty, aux t)
       | ACoerce (ty, t) -> ACoerce (GTy.substitute s ty, aux t)
@@ -70,7 +72,7 @@ module Annot = struct
       clear_caches t ;
       List.iter (fun (_, t) -> Option.iter clear_caches t) ps
     | ALet' (t1, _, t2) | AApp (t1, t2, _) -> clear_caches t1 ; clear_caches t2
-    | AOp (_, t, _) | AProj t | ACast (_, t) | ACoerce (_, t) | ALambda (_, t) ->
+    | AOp (_, _, t, _) | AProj t | ACast (_, t) | ACoerce (_, t) | ALambda (_, t) ->
       clear_caches t
     | AIte (t, _, b1, b2) ->
       clear_caches t ; clear_caches_b b1 ; clear_caches_b b2

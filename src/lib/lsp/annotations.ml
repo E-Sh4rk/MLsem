@@ -53,7 +53,7 @@ let children ((id, e) : Mlsem_system.Ast.t) (a : Annot.t) =
   | Alt (_, es), AAlt anns when List.length es = List.length anns ->
       List.combine es anns |> List.filter_map (fun (e, a) -> Option.map (fun a -> (e, a)) a)
   | App (e1, e2), AApp (a1, a2, _) -> [(e1, a1); (e2, a2)]
-  | Operation (_, e), AOp (_, a, _)
+  | Operation (_, e), AOp (_, _, a, _)
   | Projection (_, e), AProj a
   | TypeCast (e, _, _), ACast (_, a)
   | TypeCoerce (e, _, _), ACoerce (_, a) ->

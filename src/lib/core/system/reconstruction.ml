@@ -425,11 +425,11 @@ and refine_ann r cache env (rid, annot) (id, e) =
   | Operation (o,e'), AOp (f,annot',res) ->
     begin match refine' cache env annot' e' with
     | Ok (annot', t') ->
-      let tvs, t = Ast.fun_of_operation env o |> TyScheme.get in
+      let ts = Ast.fun_of_operation env o in
+      let tvs, t = TyScheme.get ts in
       let s = f tvs in
-      let t = GTy.substitute s t in
-      let ss = app res t t' in
-      Subst (with_res ss, ac (Annot.AOp(t,annot',res)), ic Untyp, REnv.empty)
+      let ss = app res (GTy.substitute s t) t' in
+      Subst (with_res ss, ac (Annot.AOp(ts,s,annot',res)), ic Untyp, REnv.empty)
     | Subst (ss,a,a',r) -> Subst (ss,AOp (f,a,res)|>ic,AOp (f,a',res)|>ic,r)
     | Fail -> Fail
     end

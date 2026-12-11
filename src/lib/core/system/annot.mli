@@ -35,7 +35,7 @@ module Annot : sig
   | ALet of t * MVarSet.t (* generalized *) * part
   | ALet' of t * MVarSet.t (* generalized *) * t
   | AApp of t * t * Ty.t (* result *)
-  | AOp of GTy.t * t * Ty.t (* result *)
+  | AOp of TyScheme.t * Subst.t * t * Ty.t (* result *)
   | AProj of t
   | ACast of GTy.t * t
   | ACoerce of GTy.t * t
