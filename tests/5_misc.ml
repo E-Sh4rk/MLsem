@@ -238,6 +238,10 @@ let inference_test5 x =
 
 (* ========= ALTERNATIVES / INFERENCE TRICKS ========= *)
 
+val hom : ('a, 'a) -> ['a*]
+val het : ('a, 'b) -> ['a 'b]
+let pair_alt x y = let p = (x,y) in [ hom p | het p ]
+
 val f1 : int -> int
 val f2 : bool -> bool
 val f3 : string -> string

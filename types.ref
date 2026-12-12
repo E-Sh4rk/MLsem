@@ -340,25 +340,26 @@ inference_test2: ∀'a. C('a) -> ('a, 'a, 'a)
 inference_test3: ∀'a. ('a, any) -> ('a, 'a, 'a)
 inference_test4: ∀`a. {  ;; `a } -> ({  ;; `a }, {  ;; `a }, {  ;; `a })
 inference_test5: ∀`a. C({  ;; `a }) -> ({  ;; `a }, {  ;; `a }, {  ;; `a })
+pair_alt: ∀'a,'b,'c. ('c & 'a -> 'c & 'b -> [ ('c & 'a) ('c & 'b) ]) & ('a -> 'b -> [ 'a 'b ])
 test_alt: (Nil -> Nil) & (() -> ()) & (char -> char) & (string -> string) & (bool -> bool) & (int -> int)
 fall: (Nil -> Nil) & (() -> ()) & (char -> char) & (string -> string) & (bool -> bool) & (int -> int)
 test_noalt: (char -> char) & (bool -> bool) & (string -> string) & (Nil -> Nil) & (() -> ()) & (int -> int)
 typeof_app: Int -> 0
-[Warning] File "tests/5_misc.ml", line 282, characters 9-29 Unreachable code
+[Warning] File "tests/5_misc.ml", line 286, characters 9-29 Unreachable code
 typeof_app': Int -> 0
-[Warning] File "tests/5_misc.ml", line 302, characters 7-27 Unreachable code
-[Warning] File "tests/5_misc.ml", line 300, characters 43-48 Unreachable code
-[Warning] File "tests/5_misc.ml", line 297, characters 12-21 Unreachable code
-[Warning] File "tests/5_misc.ml", line 297, characters 24-33 Unreachable code
-[Warning] File "tests/5_misc.ml", line 297, characters 36-45 Unreachable code
-[Warning] File "tests/5_misc.ml", line 297, characters 48-57 Unreachable code
-[Warning] File "tests/5_misc.ml", line 298, characters 12-21 Unreachable code
-[Warning] File "tests/5_misc.ml", line 298, characters 24-33 Unreachable code
-[Warning] File "tests/5_misc.ml", line 298, characters 36-45 Unreachable code
-[Warning] File "tests/5_misc.ml", line 299, characters 12-21 Unreachable code
-[Warning] File "tests/5_misc.ml", line 299, characters 24-34 Unreachable code
+[Warning] File "tests/5_misc.ml", line 306, characters 7-27 Unreachable code
+[Warning] File "tests/5_misc.ml", line 304, characters 43-48 Unreachable code
+[Warning] File "tests/5_misc.ml", line 301, characters 12-21 Unreachable code
+[Warning] File "tests/5_misc.ml", line 301, characters 24-33 Unreachable code
+[Warning] File "tests/5_misc.ml", line 301, characters 36-45 Unreachable code
+[Warning] File "tests/5_misc.ml", line 301, characters 48-57 Unreachable code
+[Warning] File "tests/5_misc.ml", line 302, characters 12-21 Unreachable code
+[Warning] File "tests/5_misc.ml", line 302, characters 24-33 Unreachable code
+[Warning] File "tests/5_misc.ml", line 302, characters 36-45 Unreachable code
+[Warning] File "tests/5_misc.ml", line 303, characters 12-21 Unreachable code
+[Warning] File "tests/5_misc.ml", line 303, characters 24-34 Unreachable code
 alt_fail: untypeable encoding
-File "tests/5_misc.ml", line 304, characters 23-49
+File "tests/5_misc.ml", line 308, characters 23-49
 
 ===== Processing tests/6_draft_sigs.ml =====
 foo: int -> int
