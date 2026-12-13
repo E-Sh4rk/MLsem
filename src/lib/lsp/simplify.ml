@@ -93,7 +93,7 @@ let merged_variables envs line line_ty =
       match build (rename b a line) with
       | exception _ -> None
       | merged, envs ->
-          let instance = Subst.apply (TVOp.refresh ~kind:KInfer (TVOp.vars merged)) merged in
+          let instance = Subst.apply (Subst.refresh (TVOp.vars merged) |> fst) merged in
           if poly_leq instance line_ty then
             Some
               ( Printf.sprintf "variables '%s and '%s merged" a b,

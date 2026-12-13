@@ -172,10 +172,6 @@ let tally_simpl mono tvars res cs =
   let is_better (s1,r1) (s2,r2) =
     let mono2 = List.fold_left MVarSet.union MVarSet.empty
       [ mono ; ntvars s2 ; TVOp.vars r2 ] in
-    (* The variables of [r1] that are not related to the environment can be
-       instantiated, even when they also occur in [r2] (e.g. a variable of [res]
-       left unconstrained by tallying): they are renamed so that they are not
-       considered fixed as the variables of [r2] are. *)
     let r1 =
       let ren, _ = Sstt.Subst.refresh (MVarSet.diff (TVOp.vars r1) (MVarSet.union mono (ntvars s1))) in
       Subst.apply ren r1 in
@@ -269,12 +265,7 @@ let dummy_i ann = IAnnot.I { rid = Rid.dummy ; ann ; refinement=GREnv.empty }
 (* Removal of the redundant branches of an intersection
    (cf. [Config.prune_redundant_branches]).
    A branch is redundant if its type is equivalent to an instance of the type of
-   another branch. Such branches typically come from a substitution that relates
-   inference variables through a fresh one (e.g. [x: 'x & 'c ; y: 'y & 'c]),
-   or that widens one of them (e.g. ['x := 'x | int]), needed for an alternative
-   that ends up not giving a more precise type.
-   Only the variables that are neither in the environment nor annotation variables
-   are instantiated, and each branch is compared separately: this is sound for
+   another branch. Each branch is compared separately: this is sound for
    type schemes read as the intersection of their instances. *)
 let prune_redundant_branches env e lst =
   if not !Config.prune_redundant_branches || List.length lst < 2 then lst else
@@ -308,10 +299,7 @@ let prune_redundant_branches env e lst =
   lst |> List.filteri (fun i _ -> List.mem i kept)
 
 (* Instantiation of the variables of a single polarity
-   (cf. [Config.instantiate_single_polarity]). Only the variables that occur
-   neither in the environment nor in a type annotation are instantiated: the
-   substitution is thus disjoint from the environment, which keeps the cached
-   types of the derivation valid. *)
+   (cf. [Config.instantiate_single_polarity]). *)
 let instantiate_single_polarity tvars a ty =
   if not !Config.instantiate_single_polarity then a, ty else
   let mono = MVarSet.union tvars (TVOp.all_vars KNoInfer) in

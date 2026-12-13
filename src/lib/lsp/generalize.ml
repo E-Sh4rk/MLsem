@@ -247,7 +247,7 @@ let derives ~copies (t : Ty.t) (s : Ty.t) =
     if MVarSet.is_empty vars then
       t
     else
-      List.init copies (fun _ -> Subst.apply (TVOp.refresh ~kind:KInfer vars) t) |> Ty.conj
+      List.init copies (fun _ -> Subst.apply (Subst.refresh vars |> fst) t) |> Ty.conj
   in
   TVOp.tally ~record:false (TVOp.vars s) [(instances, s)] <> []
 

@@ -560,7 +560,7 @@ let wildcard_solutions ctx envs display ty locs =
   let implies set i =
     let f = Ty.conj (filled i) in
     let others = List.concat_map filled set in
-    let instance l = Subst.apply (TVOp.refresh ~kind:KInfer (TVOp.vars l)) l in
+    let instance l = Subst.apply (Subst.refresh (TVOp.vars l) |> fst) l in
     others <> []
     && ( Ty.leq (Ty.conj others) f
        || TVOp.tally (TVOp.all_vars KNoInfer) [(Ty.conj (List.map instance others), f)] <> [] )
