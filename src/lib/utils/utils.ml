@@ -87,6 +87,18 @@ let fold_acc_rem f lst =
 let filter_among_others pred =
   fold_acc_rem (fun c acc rem -> if pred c (acc@rem) then c::acc else acc)
 
+(* Insertion sort with respect to the possibly *partial* order [leq]: each
+   element is inserted before the first element it is below, so elements that
+   [leq] does not relate keep an arbitrary (but deterministic) relative order. *)
+let sort_partial leq lst =
+  let rec add_elt lst ne =
+    match lst with
+    | [] -> [ne]
+    | e::lst when leq ne e -> ne::e::lst
+    | e::lst -> e::(add_elt lst ne)
+  in
+  List.fold_left add_elt [] (List.rev lst)
+
 let merge_when_possible merge_opt lst =
   let merge_opt a b others =
     Option.map (fun a -> (a, others)) (merge_opt a b)

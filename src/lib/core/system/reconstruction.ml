@@ -76,81 +76,8 @@ let initial ?(direct_narrowing=true) ?(partition_narrowing=true) refinements e =
 
 (* ===== Simplification Heuristics ===== *)
 
-(* Insertion sort with respect to the possibly *partial* order [leq]: each
-   element is inserted before the first element it is below, so elements that
-   [leq] does not relate keep an arbitrary (but deterministic) relative order. *)
-let sort_partial leq lst =
-  let rec add_elt lst ne =
-    match lst with
-    | [] -> [ne]
-    | e::lst when leq ne e -> ne::e::lst
-    | e::lst -> e::(add_elt lst ne)
-  in
-  List.fold_left add_elt [] (List.rev lst)
-
-let substitute_similar_vars1 mono v t =
-  let vs = MVarSet.diff (top_vars t) (MVarSet.union (strict_vars t) (MVarSet.add1 v mono)) in
-  let nt = vars_with_polarity1 t |> List.filter_map (fun (v', k) ->
-    if MVarSet.mem1 v' vs then
-    match k with
-    | `Pos -> Some (v', TVar.typ v)
-    | `Neg -> Some (v', TVar.typ v |> Ty.neg)
-    | `Both -> (* Cases like Bool & 'a \ 'b  |  Int & 'a & 'b *) None
-    else None
-    )
-  in
-  Subst.of_list1 nt
-let substitute_similar_vars2 mono v row =
-  let t = Record.mk' (Row.tail row) [] in
-  let vs = MVarSet.diff (top_vars t) (MVarSet.union (strict_vars t) (MVarSet.add2 v mono)) in
-  let nrow = vars_with_polarity2 t |> List.filter_map (fun (v', k) ->
-    if MVarSet.mem2 v' vs then
-    match k with
-    | `Pos -> Some (v', RVar.row v)
-    | `Neg -> Some (v', (RVar.fty v |> FTy.neg) |> Row.all_fields)
-    | `Both -> None
-    else None
-    )
-  in
-  Subst.of_list2 nrow
-(* When [v] is a variable of the environment, a new variable is not identified
-   with [v] if it also occurs in the binding of another variable of the
-   environment: that would relate two variables of the environment, which loses
-   generality (e.g. [a: b & a ; c: b & c] would become [a: a ; c: a & c], adding
-   the constraint [c <= a] between [a] and [c]). *)
-let minimize_new_tvars ~tvars ~mono sol =
-  let mono = MVarSet.union mono tvars in
-  let sol_env = Subst.restrict tvars sol in
-  let shared_in_env ~mem ~remove v =
-    if mem v tvars
-    then MVarSet.union mono (remove v sol_env |> Subst.intro)
-    else mono
-  in
-  let minimize_binding1 sol' (v,t) =
-    let mono = shared_in_env ~mem:MVarSet.mem1 ~remove:Subst.remove1 v in
-    let r = substitute_similar_vars1 mono v t in
-    Subst.compose r sol'
-  in
-  let minimize_binding2 sol' (v,row) =
-    let mono = shared_in_env ~mem:MVarSet.mem2 ~remove:Subst.remove2 v in
-    let r = substitute_similar_vars2 mono v row in
-    Subst.compose r sol'
-  in
-  let res = List.fold_left minimize_binding1 sol (Subst.bindings1 sol) in
-  List.fold_left minimize_binding2 res (Subst.bindings2 sol)
-
 let tally_simpl mono tvars res cs =
   let ntvars s = MVarSet.union tvars (Subst.restrict tvars s |> Subst.intro) in
-  let is_better (s1,r1) (s2,r2) =
-    let mono2 = List.fold_left MVarSet.union MVarSet.empty [ mono ; ntvars s2 ; TVOp.vars r2 ] in
-    let ren1 = MVarSet.diff (TVOp.vars r1) (MVarSet.union mono (ntvars s1)) in
-    let r1 = Subst.apply (Sstt.Subst.refresh ren1 |> fst) r1 in
-    TVOp.decompose mono (Subst.restrict tvars s1) (Subst.restrict tvars s2)
-    |> List.exists (fun s' -> TVOp.tally ~record:false mono2 [(Subst.apply s' r1, r2)] <> [])
-  in
-  let not_redundant s ss =
-    ss |> List.for_all (fun s' -> is_better s' s |> not)
-  in
   (* Format.printf "Tallying:@." ;
   cs |> List.iter (fun (a,b) -> Format.printf "%a <= %a@." Ty.pp a Ty.pp b) ; *)
   (* Format.printf "with tvars=%a@." (Utils.pp_list TVar.pp)
@@ -158,7 +85,7 @@ let tally_simpl mono tvars res cs =
   (* Format.printf "with env=%a@." Env.pp env ; *)
   tally_const_rows mono cs
   |> !Config.subst_normalization_fun { mono ; tvars ; res }
-  |> List.map (minimize_new_tvars ~tvars ~mono)
+  |> List.map (Heuristics.minimize_new_vars ~mono ~tvars)
   |> List.map (fun s -> s, Subst.apply s res)
   (* Simplify result if it does not impact the domains *)
   |> List.map (fun (s,r) ->
@@ -166,8 +93,8 @@ let tally_simpl mono tvars res cs =
     let clean = clean_subst ~dir:`Bot mono r in
     (Subst.compose clean s, Subst.apply clean r)
   )
-  |> Utils.filter_among_others not_redundant
-  |> sort_partial (fun (_,r1) (_,r2) -> Ty.leq r1 r2)
+  |> Heuristics.remove_subsumed_solutions ~mono ~tvars
+  |> Utils.sort_partial (fun (_,r1) (_,r2) -> Ty.leq r1 r2)
   (* |> List.map (fun (s,r) -> Format.printf "%a@.%a@." Sstt.Printer.print_subst' s Ty.pp r ; s,r) *)
 
 let tally_simpl env res cs =
@@ -199,49 +126,18 @@ let simplify_entry ~is_lambda env mono ty =
     if Subst.is_identity s && enabled then Subst.restrict vs (f vs ty) else s
   ) Subst.identity
 
-(* Removal of the redundant branches of an intersection
-   (cf. [Config.prune_redundant_branches]).
-   A branch is redundant if its type is equivalent to an instance of the type of
-   another branch. Each branch is compared separately: this is sound for
-   type schemes read as the intersection of their instances. *)
+(* cf. [Heuristics.prune_redundant_branches] *)
 let prune_redundant_branches env e lst =
   if not !Config.prune_redundant_branches || List.length lst < 2 then lst else
   let mono = MVarSet.union (TVOp.all_vars KNoInfer) (Env.tvars env) in
-  let branches = lst |> List.mapi (fun i a ->
-    let t = Checker.typeof env a e in
-    let fv = GTy.fv t in
-    let nvars = List.length (MVarSet.elements1 fv) + List.length (MVarSet.elements2 fv) in
-    i, t, nvars
-  ) in
-  (* Whether [t] is equivalent to an instance of [t'] *)
-  let instance_of (_,t,_) (_,t',_) =
-    let r, _ = Sstt.Subst.refresh (MVarSet.diff (GTy.fv t') mono) in
-    let t' = GTy.substitute r t' in
-    let cs = [ (GTy.lb t', GTy.lb t) ; (GTy.lb t, GTy.lb t') ] in
-    let cs = if GTy.non_gradual t && GTy.non_gradual t' then cs
-      else (GTy.ub t', GTy.ub t)::(GTy.ub t, GTy.ub t')::cs in
-    TVOp.tally ~record:false (MVarSet.union mono (GTy.fv t)) cs
-    |> List.is_empty |> not
-  in
-  (* A branch is only removed in favour of a branch with no more variables, so that
-     the type gets simpler. Among branches that are instances of each other and
-     have as many variables, [filter_among_others] keeps the first one. *)
-  let nvars (_,_,n) = n in
-  let kept = branches
-    |> List.stable_sort (fun b1 b2 -> Int.compare (nvars b1) (nvars b2))
-    |> Utils.filter_among_others (fun b others ->
-      others |> List.for_all (fun b' -> nvars b' > nvars b || not (instance_of b b')))
-    |> List.map (fun (i,_,_) -> i)
-  in
-  lst |> List.filteri (fun i _ -> List.mem i kept)
+  lst |> List.map (fun a -> Checker.typeof env a e, a)
+  |> Heuristics.prune_redundant_branches mono
 
-(* Instantiation of the variables of a single polarity
-   (cf. [Config.instantiate_single_polarity]). *)
+(* cf. [Heuristics.instantiate_single_polarity] *)
 let instantiate_single_polarity tvars a ty =
   if not !Config.instantiate_single_polarity then a, ty else
   let mono = MVarSet.union tvars (TVOp.all_vars KNoInfer) in
-  if MVarSet.subset (GTy.fv ty) mono then a, ty else
-  let s = TVOp.clean_subst' ~dir:`Bot mono [GTy.lb ty ; GTy.ub ty] in
+  let s = Heuristics.instantiate_single_polarity mono ty in
   Annot.substitute s a, GTy.substitute s ty
 
 (* ===== Auxiliary Definitions ===== *)

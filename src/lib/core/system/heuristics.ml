@@ -142,3 +142,107 @@ let assimilate_vars vs ty =
     ~mk_subst:(fun l -> l |> List.map (fun (v,v') -> v, RVar.row v') |> Subst.of_list2)
     (fun v -> occs Sstt.RowVarMap.find_opt v rvs, TVOp.polarity2 v ty) in
   Subst.combine s1 s2
+
+(* Within [t], the variables that only occur at top level (except [v] and those of [mono])
+   are identified with [v], or with its negation when they occur negatively. *)
+let substitute_similar_vars1 mono v t =
+  let vs = MVarSet.diff (TVOp.top_vars t) (MVarSet.union (TVOp.strict_vars t) (MVarSet.add1 v mono)) in
+  let nt = TVOp.vars_with_polarity1 t |> List.filter_map (fun (v', k) ->
+    if MVarSet.mem1 v' vs then
+    match k with
+    | `Pos -> Some (v', TVar.typ v)
+    | `Neg -> Some (v', TVar.typ v |> Ty.neg)
+    | `Both -> (* Cases like Bool & 'a \ 'b  |  Int & 'a & 'b *) None
+    else None
+    )
+  in
+  Subst.of_list1 nt
+let substitute_similar_vars2 mono v row =
+  let t = Record.mk' (Row.tail row) [] in
+  let vs = MVarSet.diff (TVOp.top_vars t) (MVarSet.union (TVOp.strict_vars t) (MVarSet.add2 v mono)) in
+  let nrow = TVOp.vars_with_polarity2 t |> List.filter_map (fun (v', k) ->
+    if MVarSet.mem2 v' vs then
+    match k with
+    | `Pos -> Some (v', RVar.row v)
+    | `Neg -> Some (v', (RVar.fty v |> FTy.neg) |> Row.all_fields)
+    | `Both -> None
+    else None
+    )
+  in
+  Subst.of_list2 nrow
+
+(* When [v] is a variable of the environment, a new variable is not identified
+   with [v] if it also occurs in the binding of another variable of the
+   environment: that would relate two variables of the environment, which loses
+   generality (e.g. [a: b & a ; c: b & c] would become [a: a ; c: a & c], adding
+   the constraint [c <= a] between [a] and [c]). *)
+let minimize_new_vars ~mono ~tvars sol =
+  let mono = MVarSet.union mono tvars in
+  let sol_env = Subst.restrict tvars sol in
+  let shared_in_env ~mem ~remove v =
+    if mem v tvars
+    then MVarSet.union mono (remove v sol_env |> Subst.intro)
+    else mono
+  in
+  let minimize_binding1 sol' (v,t) =
+    let mono = shared_in_env ~mem:MVarSet.mem1 ~remove:Subst.remove1 v in
+    let r = substitute_similar_vars1 mono v t in
+    Subst.compose r sol'
+  in
+  let minimize_binding2 sol' (v,row) =
+    let mono = shared_in_env ~mem:MVarSet.mem2 ~remove:Subst.remove2 v in
+    let r = substitute_similar_vars2 mono v row in
+    Subst.compose r sol'
+  in
+  let res = List.fold_left minimize_binding1 sol (Subst.bindings1 sol) in
+  List.fold_left minimize_binding2 res (Subst.bindings2 sol)
+
+(* Whether the solution [(s1,r1)] is at least as general as [(s2,r2)]. The variables
+   of [r1] that are neither in [mono] nor introduced by [s1] in the environment are
+   local to [r1]: they are renamed apart and may be instantiated, while everything
+   that [(s2,r2)] mentions is kept rigid. *)
+let more_general ~mono ~tvars (s1,r1) (s2,r2) =
+  let ntvars s = MVarSet.union tvars (Subst.restrict tvars s |> Subst.intro) in
+  let mono2 = List.fold_left MVarSet.union MVarSet.empty [ mono ; ntvars s2 ; TVOp.vars r2 ] in
+  let ren1 = MVarSet.diff (TVOp.vars r1) (MVarSet.union mono (ntvars s1)) in
+  let r1 = Subst.apply (Sstt.Subst.refresh ren1 |> fst) r1 in
+  TVOp.decompose mono (Subst.restrict tvars s1) (Subst.restrict tvars s2)
+  |> List.exists (fun s' -> TVOp.tally ~record:false mono2 [(Subst.apply s' r1, r2)] <> [])
+
+let remove_subsumed_solutions ~mono ~tvars sols =
+  let not_redundant s ss =
+    ss |> List.for_all (fun s' -> more_general ~mono ~tvars s' s |> not)
+  in
+  Mlsem_utils.Utils.filter_among_others not_redundant sols
+
+(* Whether [t] is equivalent to an instance of [t'] *)
+let instance_of mono t t' =
+  let r, _ = Sstt.Subst.refresh (MVarSet.diff (GTy.fv t') mono) in
+  let t' = GTy.substitute r t' in
+  let cs = [ (GTy.lb t', GTy.lb t) ; (GTy.lb t, GTy.lb t') ] in
+  let cs = if GTy.non_gradual t && GTy.non_gradual t' then cs
+    else (GTy.ub t', GTy.ub t)::(GTy.ub t, GTy.ub t')::cs in
+  TVOp.tally ~record:false (MVarSet.union mono (GTy.fv t)) cs
+  |> List.is_empty |> not
+
+let prune_redundant_branches mono lst =
+  let branches = lst |> List.mapi (fun i (t,_) ->
+    let fv = GTy.fv t in
+    let nvars = List.length (MVarSet.elements1 fv) + List.length (MVarSet.elements2 fv) in
+    i, t, nvars
+  ) in
+  (* A branch is only removed in favour of a branch with no more variables, so that
+     the type gets simpler. Among branches that are instances of each other and
+     have as many variables, [filter_among_others] keeps the first one. *)
+  let nvars (_,_,n) = n in
+  let kept = branches
+    |> List.stable_sort (fun b1 b2 -> Int.compare (nvars b1) (nvars b2))
+    |> Mlsem_utils.Utils.filter_among_others (fun ((_,t,_) as b) others ->
+      others |> List.for_all (fun ((_,t',_) as b') -> nvars b' > nvars b || not (instance_of mono t t')))
+    |> List.map (fun (i,_,_) -> i)
+  in
+  lst |> List.filteri (fun i _ -> List.mem i kept) |> List.map snd
+
+let instantiate_single_polarity mono ty =
+  if MVarSet.subset (GTy.fv ty) mono then Subst.identity
+  else TVOp.clean_subst' ~dir:`Bot mono [GTy.lb ty ; GTy.ub ty]
