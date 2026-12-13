@@ -74,55 +74,7 @@ let initial ?(direct_narrowing=true) ?(partition_narrowing=true) refinements e =
   in
   initial r e
 
-(* ===== Annotation Reconstruction ===== *)
-
-(* The substitutions required by a node *)
-type sols =
-| Sols of Rid.t * (Subst.t * Ty.t) list
-  (* By a node with a result (e.g. an application): each solution comes with the
-     result it was computed for *)
-| Split of Subst.t list
-  (* By a type-case, whose substitutions have no result *)
-
-let sols_substs ss =
-  match ss with Sols (_, l) -> List.map fst l | Split l -> l
-(* Each substitution, with what its branch is explored for *)
-let sols_branches ss =
-  match ss with
-  | Sols (rid, l) -> l |> List.map (fun (s,t) -> (s, IAnnot.Res (rid, t)))
-  | Split l -> l |> List.map (fun s -> (s, IAnnot.NoRes))
-(* What the default branch is explored for *)
-let sols_default ss =
-  match ss with Sols (rid, _) -> IAnnot.Default rid | Split _ -> IAnnot.NoRes
-
-(* Outcome of refining a node.
-   - [Ok (a, ty)]: the sub-derivation [a] is complete and proves type [ty].
-   - [Fail]: the node cannot be typed, whatever is done elsewhere.
-   - [Subst (ss, a1, a2, r)]: the node needs one of the substitutions of [ss] to
-     be applied. [a1] is the derivation to continue with in the branches where
-     one of them is applied, [a2] the one for the default branch where none is;
-     both are strictly more decided than the derivation given as input, which is
-     what makes the search terminate. [ss] also tells which node the
-     substitutions come from and the result each one was computed for, and [r]
-     records the refinement of the environment under which the requirement
-     arose — together they form the branches' coverage. *)
-type ('a,'b) result =
-| Ok of 'a * GTy.t
-| Fail
-| Subst of sols * 'b * 'b * REnv.t
-
-type cache = { dom : Domain.t ;
-               (* The last operation logged: if the search fails, it is the
-                  error reported. *)
-               last_log : Error.t option ref ;
-               (* The number of nodes successfully refined so far: it measures
-                  how far a branch of an intersection went before failing. *)
-               progress : int ref ;
-               (* When set, a log produced anywhere below the [Alt] that set it
-                  carries that [Alt]'s encoding error instead of its own. *)
-               alt_err : Error.t option }
-
-(* Auxiliary *)
+(* ===== Simplification Heuristics ===== *)
 
 (* Insertion sort with respect to the possibly *partial* order [leq]: each
    element is inserted before the first element it is below, so elements that
@@ -190,11 +142,9 @@ let minimize_new_tvars ~tvars ~mono sol =
 let tally_simpl mono tvars res cs =
   let ntvars s = MVarSet.union tvars (Subst.restrict tvars s |> Subst.intro) in
   let is_better (s1,r1) (s2,r2) =
-    let mono2 = List.fold_left MVarSet.union MVarSet.empty
-      [ mono ; ntvars s2 ; TVOp.vars r2 ] in
-    let r1 =
-      let ren, _ = Sstt.Subst.refresh (MVarSet.diff (TVOp.vars r1) (MVarSet.union mono (ntvars s1))) in
-      Subst.apply ren r1 in
+    let mono2 = List.fold_left MVarSet.union MVarSet.empty [ mono ; ntvars s2 ; TVOp.vars r2 ] in
+    let ren1 = MVarSet.diff (TVOp.vars r1) (MVarSet.union mono (ntvars s1)) in
+    let r1 = Subst.apply (Sstt.Subst.refresh ren1 |> fst) r1 in
     TVOp.decompose mono (Subst.restrict tvars s1) (Subst.restrict tvars s2)
     |> List.exists (fun s' -> TVOp.tally ~record:false mono2 [(Subst.apply s' r1, r2)] <> [])
   in
@@ -234,37 +184,6 @@ let tally_simpl env res cs =
      |> tally_simpl mono tvars (FieldCtx.decorrelate fc res)
      |> List.map (fun (s,r) -> FieldCtx.recombine' fc s, FieldCtx.recombine fc r)
 
-(* Reconstruction algorithm *)
-
-type ('a,'b) result_seq =
-| AllOk of 'a list * GTy.t list
-| OneFail
-| OneSubst of sols * 'b list * 'b list * REnv.t
-
-let rec seq (f : 'b -> 'c -> ('a,'b) result) (c : 'a->'b) (lst:('b*'c) list)
-  : ('a,'b) result_seq =
-  match lst with
-  | [] -> AllOk ([],[])
-  | (annot,e)::lst ->
-    begin match f annot e with
-    | Fail -> OneFail
-    | Subst (ss,a,a',r) -> OneSubst (ss,a::(List.map fst lst),a'::(List.map fst lst),r)
-    | Ok (a,t) ->
-      begin match seq f c lst with
-      | AllOk (annots, tys) -> AllOk (a::annots, t::tys)
-      | OneFail -> OneFail
-      | OneSubst (ss, annots, annots',r) ->
-        OneSubst (ss, (c a)::annots, (c a)::annots',r) 
-      end
-    end
-
-let add_to_res a c res =
-  begin match res, a with
-  | Either.Left lst, None -> Either.Left lst
-  | Either.Left lst, Some a -> Either.Left (a::lst)
-  | Either.Right (ss,lst,lst',r), _ -> Either.Right (ss,c::lst,c::lst',r)
-  end
-
 (* Simplification of a type about to be added to the environment
    (cf. [Heuristics.factorize_abstracts] and [Heuristics.assimilate_vars]).
    Only its inference variables that are neither in [mono] nor bound by the
@@ -279,8 +198,6 @@ let simplify_entry ~is_lambda env mono ty =
   |> List.fold_left (fun s (enabled, f) ->
     if Subst.is_identity s && enabled then Subst.restrict vs (f vs ty) else s
   ) Subst.identity
-
-let dummy_i ann = IAnnot.I { rid = Rid.dummy ; ann ; refinement=GREnv.empty }
 
 (* Removal of the redundant branches of an intersection
    (cf. [Config.prune_redundant_branches]).
@@ -326,6 +243,85 @@ let instantiate_single_polarity tvars a ty =
   if MVarSet.subset (GTy.fv ty) mono then a, ty else
   let s = TVOp.clean_subst' ~dir:`Bot mono [GTy.lb ty ; GTy.ub ty] in
   Annot.substitute s a, GTy.substitute s ty
+
+(* ===== Auxiliary Definitions ===== *)
+
+(* The substitutions required by a node *)
+type sols =
+| Sols of Rid.t * (Subst.t * Ty.t) list
+  (* By a node with a result (e.g. an application): each solution comes with the
+     result it was computed for *)
+| Split of Subst.t list
+  (* By a type-case, whose substitutions have no result *)
+
+let sols_substs ss =
+  match ss with Sols (_, l) -> List.map fst l | Split l -> l
+(* Each substitution, with what its branch is explored for *)
+let sols_branches ss =
+  match ss with
+  | Sols (rid, l) -> l |> List.map (fun (s,t) -> (s, IAnnot.Res (rid, t)))
+  | Split l -> l |> List.map (fun s -> (s, IAnnot.NoRes))
+(* What the default branch is explored for *)
+let sols_default ss =
+  match ss with Sols (rid, _) -> IAnnot.Default rid | Split _ -> IAnnot.NoRes
+
+(* Outcome of refining a node.
+   - [Ok (a, ty)]: the sub-derivation [a] is complete and proves type [ty].
+   - [Fail]: the node cannot be typed, whatever is done elsewhere.
+   - [Subst (ss, a1, a2, r)]: the node needs one of the substitutions of [ss] to
+     be applied. [a1] is the derivation to continue with in the branches where
+     one of them is applied, [a2] the one for the default branch where none is;
+     both are strictly more decided than the derivation given as input, which is
+     what makes the search terminate. [ss] also tells which node the
+     substitutions come from and the result each one was computed for, and [r]
+     records the refinement of the environment under which the requirement
+     arose — together they form the branches' coverage. *)
+type ('a,'b) result =
+| Ok of 'a * GTy.t
+| Fail
+| Subst of sols * 'b * 'b * REnv.t
+
+type cache = { dom : Domain.t ;
+               (* The last operation logged: if the search fails, it is the
+                  error reported. *)
+               last_log : Error.t option ref ;
+               (* The number of nodes successfully refined so far: it measures
+                  how far a branch of an intersection went before failing. *)
+               progress : int ref ;
+               (* When set, a log produced anywhere below the [Alt] that set it
+                  carries that [Alt]'s encoding error instead of its own. *)
+               alt_err : Error.t option }
+
+type ('a,'b) result_seq =
+| AllOk of 'a list * GTy.t list
+| OneFail
+| OneSubst of sols * 'b list * 'b list * REnv.t
+
+let add_to_res a c res =
+  begin match res, a with
+  | Either.Left lst, None -> Either.Left lst
+  | Either.Left lst, Some a -> Either.Left (a::lst)
+  | Either.Right (ss,lst,lst',r), _ -> Either.Right (ss,c::lst,c::lst',r)
+  end
+
+(* ===== Reconstruction Algorithm ===== *)
+
+let rec seq (f : 'b -> 'c -> ('a,'b) result) (c : 'a->'b) (lst:('b*'c) list)
+  : ('a,'b) result_seq =
+  match lst with
+  | [] -> AllOk ([],[])
+  | (annot,e)::lst ->
+    begin match f annot e with
+    | Fail -> OneFail
+    | Subst (ss,a,a',r) -> OneSubst (ss,a::(List.map fst lst),a'::(List.map fst lst),r)
+    | Ok (a,t) ->
+      begin match seq f c lst with
+      | AllOk (annots, tys) -> AllOk (a::annots, t::tys)
+      | OneFail -> OneFail
+      | OneSubst (ss, annots, annots',r) ->
+        OneSubst (ss, (c a)::annots, (c a)::annots',r) 
+      end
+    end
 
 let rec refine cache env annot (id, e) =
   match annot with
@@ -667,7 +663,7 @@ and refine' cache env annot e =
       { IAnnot.coverage=(Some coverage) ; ann }
       ) in
     let ann = IAnnot.AInter (branches@default) in
-    refine' cache env (dummy_i ann) e
+    refine' cache env (IAnnot.I { rid = Rid.dummy ; ann ; refinement=GREnv.empty }) e
   | Subst (ss, a1, a2, r) -> Subst (ss, a1, a2, r)
 and refine_opt' cache env ann e =
   match ann with
