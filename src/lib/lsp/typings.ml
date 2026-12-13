@@ -632,10 +632,15 @@ let call_instance overload args result =
     None
   else
     let call = List.fold_right (fun a acc -> Arrow.mk (GTy.lb a) acc) args (GTy.lb result) in
-    (* Everything but the overload's variables is fixed, the caller's
-       variables included. *)
+    (* The caller's variables are fixed, even those that are also the
+       overload's (e.g. the caller's signature uses the same variable names):
+       these are renamed in [call], and back in the values. *)
+    let ren, back = Subst.refresh (MVarSet.inter (TVOp.vars call) (TVOp.vars o)) in
+    let call = Subst.apply ren call in
+    (* Everything but the overload's variables is fixed *)
     let mono =
       MVarSet.diff (MVarSet.union (TVOp.all_vars KNoInfer) (TVOp.all_vars KInfer)) (TVOp.vars o)
+      |> MVarSet.union (TVOp.vars call)
     in
     match TVOp.tally ~record:false mono [(o, call)] with
     | [] -> None
@@ -655,7 +660,7 @@ let call_instance overload args result =
         in
         let inst = Subst.of_list1 (List.map (fun v -> (v, value v)) vars) in
         if Ty.leq (Subst.apply inst o) call then
-          Some (List.map (fun v -> (v, value v)) vars)
+          Some (List.map (fun v -> (v, Subst.apply back (value v))) vars)
         else
           None
 
