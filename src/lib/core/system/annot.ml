@@ -95,7 +95,7 @@ module Rid = struct
 end
 
 module rec IAnnot : sig
-  type res = (Rid.t * Ty.t) option
+  type res = NoRes | Default of Rid.t | Res of Rid.t * Ty.t
   type coverage = res * REnv.t
   type branch = BMaybe of t | BType of t | BSkip
   and inter_branch = { coverage: coverage option ; ann: t option }
@@ -127,7 +127,7 @@ module rec IAnnot : sig
   val pp_coverage : Format.formatter -> coverage -> unit
   val pp_res : Format.formatter -> res -> unit
 end = struct
-  type res = (Rid.t * Ty.t) option
+  type res = NoRes | Default of Rid.t | Res of Rid.t * Ty.t
   [@@deriving show]
   type coverage = res * REnv.t
   [@@deriving show]
@@ -192,7 +192,7 @@ end = struct
       | BSkip -> BSkip
     and aux_ib { coverage ; ann } =
       let aux_coverage (o,renv) =
-        let o = o |> Option.map (fun (rid,ty) -> (rid, Subst.apply s ty)) in
+        let o = match o with Res (rid,ty) -> Res (rid, Subst.apply s ty) | o -> o in
         let renv = REnv.substitute s renv in
         (o, renv)
       in
@@ -254,27 +254,41 @@ module Domain = struct
     Record.mk_open bindings
 
   let more_specific res1 res2 =
+    let open IAnnot in
     match res1, res2 with
-    | _, None -> true
-    | None, _ -> false
-    | Some (rid1,ty1), Some (rid2,ty2) ->
+    | _, NoRes -> true
+    | NoRes, _ -> false
+    | (Default rid1 | Res (rid1,_)), Default rid2 -> Rid.equal rid1 rid2
+    | Default _, Res _ -> false
+    | Res (rid1,ty1), Res (rid2,ty2) ->
       Rid.equal rid1 rid2 && Ty.leq ty1 ty2
 
   let remove_competing res t =
     match res with
-    | None -> t
-    | Some (rid, ty) ->
+    | IAnnot.NoRes | IAnnot.Default _ -> t
+    | IAnnot.Res (rid, ty) ->
       t |> List.filter (fun (res',_) -> match res' with
-        | Some (rid',ty') when Rid.equal rid rid' -> Ty.leq ty' ty
+        | IAnnot.Res (rid',ty') when Rid.equal rid rid' -> Ty.leq ty' ty
         | _ -> true)
 
   let covers t (res,renv) =
-    let renvs = t
-      |> List.filter (fun (res',_) -> more_specific res' res)
-      |> List.map (fun (_,renv) -> renv)
-    in
-    let a = renvs |> List.map env_to_typ |> Ty.disj in
     let b = env_to_typ renv in
+    (* The branches of a node with a result (e.g. an application) are
+       alternative solutions: a branch whose environment only contains [b] by
+       subsumption (e.g. [x: 'x | 'y] for [x: 'x], after ['x := 'x | 'y]) may
+       give a less precise result, so only the branches that refine [b] are
+       considered. The branches of a type-case split the environment, sometimes
+       by instantiation (e.g. ['x := 0]): containing [b] suffices. *)
+    let refines = match res with
+      | IAnnot.NoRes -> fun _ -> true
+      | IAnnot.Default _ | IAnnot.Res _ -> fun renv' -> Ty.leq renv' b
+    in
+    let a = t
+      |> List.filter (fun (res',_) -> more_specific res' res)
+      |> List.map (fun (_,renv) -> env_to_typ renv)
+      |> List.filter refines
+      |> Ty.disj
+    in
     Ty.diff b a |> !Config.normalization_fun |> Ty.is_empty
     (* |> (fun res -> if res then Format.printf "%a covers %a@." Ty.pp a Ty.pp b ; res) *)
 end

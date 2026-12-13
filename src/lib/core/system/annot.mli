@@ -80,10 +80,14 @@ end
 
 (** An intermediate derivation, still containing undecided choices. *)
 module rec IAnnot : sig
-  type res = (Rid.t * Ty.t) option
-  (** The result type a branch of an intersection was explored for, tagged with
-      the node that produced it. [None] is the default branch, which assumes
-      nothing. *)
+  type res = NoRes | Default of Rid.t | Res of Rid.t * Ty.t
+  (** What a branch of an intersection was explored for:
+      - [Res (rid, ty)]: the result type [ty] of the node [rid] that produced
+        the branch, for one of its solutions (e.g. of an application);
+      - [Default rid]: the default branch of the node [rid], which assumes
+        nothing about its result;
+      - [NoRes]: a branch of a node without result, such as a type-case, and
+        its default branch. *)
 
   type coverage = res * REnv.t
   (** What a branch of an intersection covers: the result it was explored for,
@@ -179,7 +183,12 @@ module Domain : sig
     (** Whether the recorded coverages already subsume the given one, i.e.
         whether every environment it applies to is handled by a branch already
         explored for a result at least as precise. Results are only comparable
-        when they come from the same node (same {!Rid.t}). *)
+        when they come from the same node (same {!Rid.t}): the default branch
+        of a node is subsumed by the branches of this node, and a branch with
+        no result by any branch. A branch of a node with a result ([Res] or
+        [Default]) is only subsumed by branches whose environment refines its
+        own: a branch that handles its environment by subsumption (e.g.
+        [x: 'x | 'y] for [x: 'x]) may give a less precise result. *)
 
     val pp : Format.formatter -> t -> unit
 end

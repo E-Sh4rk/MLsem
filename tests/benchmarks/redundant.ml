@@ -60,13 +60,14 @@ let set_fields_inter_pat (x, y) = set_b (set_a {} x) y
 let set_fields_inter_ite p =
   if p is (any, any) then set_b (set_a {} (fst p)) (snd p) else 0
 
-(* ===== Known losses of precision ===== *)
+(* ===== Coverage by subsumption ===== *)
 
 (* With curried parameters, the common upper bound of [x] and [y] is identified
-   with the type of [x], then [y <= 'x] is solved by ['x := 'x | 'y], and the
-   default branch is considered covered by this branch ([Annot.Domain]).
-   Expected: 'a -> 'b -> { a : 'a ; b : 'b }
-   Currently: 'b | 'a -> 'b -> { a : 'b | 'a ; b : 'b } *)
+   with the type of [x], then [y <= 'x] is solved by ['x := 'x | 'y]. The
+   environment of this branch contains the one of the default branch (where
+   [set_b1] is not used) only by subsumption: it must not be considered to
+   cover it ([Annot.Domain.covers]), as it gives a less precise result.
+   Expected: 'a -> 'b -> { a : 'a ; b : 'b } *)
 let set_fields_curried x y =
   let ans = {} in
   let ans = [ set_a1 ans x | set_a2 ans x ] in
