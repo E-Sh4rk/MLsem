@@ -260,6 +260,14 @@ module Domain = struct
     | Some (rid1,ty1), Some (rid2,ty2) ->
       Rid.equal rid1 rid2 && Ty.leq ty1 ty2
 
+  let remove_competing res t =
+    match res with
+    | None -> t
+    | Some (rid, ty) ->
+      t |> List.filter (fun (res',_) -> match res' with
+        | Some (rid',ty') when Rid.equal rid rid' -> Ty.leq ty' ty
+        | _ -> true)
+
   let covers t (res,renv) =
     let renvs = t
       |> List.filter (fun (res',_) -> more_specific res' res)

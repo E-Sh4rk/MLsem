@@ -167,6 +167,14 @@ module Domain : sig
     val empty : t
     val add : IAnnot.coverage -> t -> t
 
+    val remove_competing : IAnnot.res -> t -> t
+    (** [remove_competing res t] removes from [t] the coverages explored for
+        another result at the same node that is not at least as precise as
+        [res]. These are alternatives competing with [res]: they must not be
+        used inside the branch explored for [res] (where they could cover a
+        default branch), as that would depend on the arbitrary order in which
+        the alternatives are explored. *)
+
     val covers : t -> IAnnot.coverage -> bool
     (** Whether the recorded coverages already subsume the given one, i.e.
         whether every environment it applies to is handled by a branch already

@@ -48,6 +48,18 @@ let alt_proj r =
   let ans = [ set_b1 ans r.y | set_b2 ans r.y ] in
   ans
 
+(* ===== Competing alternatives ===== *)
+
+(* With a type-case on the parameter (here, from the pattern), the tallying
+   solutions are incomparable. The coverage of the branch explored first must
+   not make the default branches inside the other one considered covered
+   ([Annot.Domain.remove_competing]), otherwise the result depends on the order
+   of the solutions.
+   Expected: ('a, 'b) -> { a : 'a ; b : 'b } *)
+let set_fields_inter_pat (x, y) = set_b (set_a {} x) y
+let set_fields_inter_ite p =
+  if p is (any, any) then set_b (set_a {} (fst p)) (snd p) else 0
+
 (* ===== Known losses of precision ===== *)
 
 (* With curried parameters, the common upper bound of [x] and [y] is identified
@@ -60,13 +72,3 @@ let set_fields_curried x y =
   let ans = [ set_a1 ans x | set_a2 ans x ] in
   let ans = [ set_b1 ans y | set_b2 ans y ] in
   ans
-
-(* With a type-case on the parameter (here, from the pattern), the tallying
-   solutions are incomparable, and the coverage of the branch explored first
-   makes the default branches of the other one considered covered: the result
-   depends on the order of the solutions.
-   Expected: ('a, 'b) -> { a : 'a ; b : 'b }
-   Currently: ('b, 'a) -> { a : 'b \ 'a ; b : 'a } | {  ;; 'a? } *)
-let set_fields_inter_pat (x, y) = set_b (set_a {} x) y
-let set_fields_inter_ite p =
-  if p is (any, any) then set_b (set_a {} (fst p)) (snd p) else 0

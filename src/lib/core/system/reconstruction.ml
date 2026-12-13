@@ -559,6 +559,9 @@ and refine_ann r cache env (rid, annot) (id, e) =
     let explore dom coverage ann =
       let last0, p0 = !(cache.last_log), !(cache.progress) in
       cache.last_log := None ;
+      let dom = match coverage with
+        | Some (res, _) -> Domain.remove_competing res dom
+        | None -> dom in
       let res = refine_opt' {cache with dom} env ann (id,e) in
       let last = !(cache.last_log) in
       cache.last_log := (match last with Some _ -> last | None -> last0) ;
