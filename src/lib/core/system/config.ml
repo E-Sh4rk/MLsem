@@ -50,6 +50,23 @@ let assimilate_vars = ref true
     inference of intersections of abstract types such as [array(int) & array(bool)]. *)
 let factorize_abstracts = ref true
 
+(** Whether, once all the branches of an intersection (overloaded) type are
+    typed, a branch whose type is equivalent to an instance of the type of
+    another branch with no more variables should be removed. For instance,
+    [('a & 'c -> 'b & 'c -> ('a & 'c, 'b & 'c)) & ('a -> 'b -> ('a, 'b))]
+    becomes [('a -> 'b -> ('a, 'b))]. *)
+let prune_redundant_branches = ref true
+
+(** Whether, as soon as an expression is typed, the variables of its type that
+    do not occur in the environment and only occur in output positions (resp.
+    input positions) of the type should be instantiated by [empty] (resp.
+    [any]), in the type and in its derivation, as {!TyScheme.bot_instance}
+    does for the type of a definition. The resulting type is a subtype of all
+    the instances of the original one, so the rest of the reconstruction is not
+    restricted by this. For instance, the derivation of [fun x -> 1] gets the
+    type [any -> 1] instead of ['x -> 1]. *)
+let instantiate_single_polarity = ref true
+
 (** Custom simplification applied, after the ones above, to the (partially inferred)
     type of a parameter or of a let-binding when it is added to the environment.
     It is given whether the type is the one of a parameter ([~is_lambda:true]) or of

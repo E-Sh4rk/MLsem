@@ -61,7 +61,7 @@ module Annot = struct
     and aux_b b =
       match b with BSkip -> BSkip | BType t -> BType (aux t)  
     in
-    aux t
+    if Subst.bindings1 s = [] && Subst.bindings2 s = [] then t else aux t
 
   let rec clear_caches t =
     t.cache <- None ;
@@ -200,7 +200,7 @@ end = struct
       let ann = Option.map aux ann in
       { coverage ; ann }
     in
-    aux
+    if Subst.bindings1 s = [] && Subst.bindings2 s = [] then Fun.id else aux
 end
 and LazyIAnnot : sig
   type t

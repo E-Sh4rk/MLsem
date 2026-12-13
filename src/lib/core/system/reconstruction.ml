@@ -172,6 +172,13 @@ let tally_simpl mono tvars res cs =
   let is_better (s1,r1) (s2,r2) =
     let mono2 = List.fold_left MVarSet.union MVarSet.empty
       [ mono ; ntvars s2 ; TVOp.vars r2 ] in
+    (* The variables of [r1] that are not related to the environment can be
+       instantiated, even when they also occur in [r2] (e.g. a variable of [res]
+       left unconstrained by tallying): they are renamed so that they are not
+       considered fixed as the variables of [r2] are. *)
+    let r1 =
+      let ren, _ = Sstt.Subst.refresh (MVarSet.diff (TVOp.vars r1) (MVarSet.union mono (ntvars s1))) in
+      Subst.apply ren r1 in
     TVOp.decompose mono (Subst.restrict tvars s1) (Subst.restrict tvars s2)
     |> List.exists (fun s' -> TVOp.tally ~record:false mono2 [(Subst.apply s' r1, r2)] <> [])
   in
@@ -258,6 +265,59 @@ let simplify_entry ~is_lambda env mono ty =
   ) Subst.identity
 
 let dummy_i ann = IAnnot.I { rid = Rid.dummy ; ann ; refinement=GREnv.empty }
+
+(* Removal of the redundant branches of an intersection
+   (cf. [Config.prune_redundant_branches]).
+   A branch is redundant if its type is equivalent to an instance of the type of
+   another branch. Such branches typically come from a substitution that relates
+   inference variables through a fresh one (e.g. [x: 'x & 'c ; y: 'y & 'c]),
+   or that widens one of them (e.g. ['x := 'x | int]), needed for an alternative
+   that ends up not giving a more precise type.
+   Only the variables that are neither in the environment nor annotation variables
+   are instantiated, and each branch is compared separately: this is sound for
+   type schemes read as the intersection of their instances. *)
+let prune_redundant_branches env e lst =
+  if not !Config.prune_redundant_branches || List.length lst < 2 then lst else
+  let mono = MVarSet.union (TVOp.all_vars KNoInfer) (Env.tvars env) in
+  let branches = lst |> List.mapi (fun i a ->
+    let t = Checker.typeof env a e in
+    let fv = GTy.fv t in
+    let nvars = List.length (MVarSet.elements1 fv) + List.length (MVarSet.elements2 fv) in
+    i, t, nvars
+  ) in
+  (* Whether [t] is equivalent to an instance of [t'] *)
+  let instance_of (_,t,_) (_,t',_) =
+    let r, _ = Sstt.Subst.refresh (MVarSet.diff (GTy.fv t') mono) in
+    let t' = GTy.substitute r t' in
+    let cs = [ (GTy.lb t', GTy.lb t) ; (GTy.lb t, GTy.lb t') ] in
+    let cs = if GTy.non_gradual t && GTy.non_gradual t' then cs
+      else (GTy.ub t', GTy.ub t)::(GTy.ub t, GTy.ub t')::cs in
+    TVOp.tally ~record:false (MVarSet.union mono (GTy.fv t)) cs
+    |> List.is_empty |> not
+  in
+  (* A branch is only removed in favour of a branch with no more variables, so that
+     the type gets simpler. Among branches that are instances of each other and
+     have as many variables, [filter_among_others] keeps the first one. *)
+  let nvars (_,_,n) = n in
+  let kept = branches
+    |> List.stable_sort (fun b1 b2 -> Int.compare (nvars b1) (nvars b2))
+    |> Utils.filter_among_others (fun b others ->
+      others |> List.for_all (fun b' -> nvars b' > nvars b || not (instance_of b b')))
+    |> List.map (fun (i,_,_) -> i)
+  in
+  lst |> List.filteri (fun i _ -> List.mem i kept)
+
+(* Instantiation of the variables of a single polarity
+   (cf. [Config.instantiate_single_polarity]). Only the variables that occur
+   neither in the environment nor in a type annotation are instantiated: the
+   substitution is thus disjoint from the environment, which keeps the cached
+   types of the derivation valid. *)
+let instantiate_single_polarity tvars a ty =
+  if not !Config.instantiate_single_polarity then a, ty else
+  let mono = MVarSet.union tvars (TVOp.all_vars KNoInfer) in
+  if MVarSet.subset (GTy.fv ty) mono then a, ty else
+  let s = TVOp.clean_subst' ~dir:`Bot mono [GTy.lb ty ; GTy.ub ty] in
+  Annot.substitute s a, GTy.substitute s ty
 
 let rec refine cache env annot (id, e) =
   match annot with
@@ -556,7 +616,7 @@ and refine_ann r cache env (rid, annot) (id, e) =
         cache.last_log := Some log
       end ;
       Fail
-    | Either.Left lst -> retry_with (ac (Annot.AInter lst))
+    | Either.Left lst -> retry_with (ac (Annot.AInter (prune_redundant_branches env (id,e) lst)))
     | Either.Right (ss,a,a',r) -> Subst (ss,AInter(a)|>ic,AInter(a')|>ic,r)
     end
   | e, a ->
@@ -578,7 +638,10 @@ and refine' cache env annot e =
     MVarSet.inter (Subst.domain s) tvars |> MVarSet.is_empty
   in
   match refine cache env annot e with
-  | Ok (a, ty) -> incr cache.progress ; Ok (a, ty)
+  | Ok (a, ty) ->
+    incr cache.progress ;
+    let a, ty = instantiate_single_polarity tvars a ty in
+    Ok (a, ty)
   | Fail -> Fail
   | Subst (ss, a1, a2, r) when ss |> List.map fst |> List.for_all subst_disjoint ->
     let default =

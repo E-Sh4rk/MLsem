@@ -73,6 +73,15 @@ let test_arr x =
   push arr false ;
   filter_arr (fun x -> if x is int then true else false) arr
 
+(* Same with a monomorphic filtering function: the element type of [arr] must
+   be split between the two arguments of [filter_arr] *)
+let test_arr_mono x =
+  let arr = array () in
+  push arr true ;
+  push arr x ;
+  push arr false ;
+  filter_arr ((fun x -> if x is int then true else false) :> (int -> true) & (~int -> false)) arr
+
 let test_double_array =
   let arr = array () in
   arr[0]<- array () ;

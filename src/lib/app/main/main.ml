@@ -261,6 +261,8 @@ let treat (benv,varm,senv,env) (annot, elem) =
       | "reexplore_failed_domains", Bool b -> Config.reexplore_failed_domains := b
       | "assimilate_vars", Bool b -> Config.assimilate_vars := b
       | "factorize_abstracts", Bool b -> Config.factorize_abstracts := b
+      | "prune_redundant_branches", Bool b -> Config.prune_redundant_branches := b
+      | "instantiate_single_polarity", Bool b -> Config.instantiate_single_polarity := b
       | "normalization", Bool false | "normalization", String "no" ->
         Config.normalization_fun := Fun.id
       | "normalization", String "no_empty_param" ->

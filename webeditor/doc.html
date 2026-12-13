@@ -462,6 +462,28 @@
                     <tt>C('a)</tt>. This yields simpler types, at the cost of some generality.
                     Annotated parameters and generalized type variables are not affected.</td>
             </tr>
+            <tr>
+                <td>prune_redundant_branches</td>
+                <td><tt>true</tt> | <tt>false</tt></td>
+                <td><tt>true</tt></td>
+                <td>When an expression is typed with several branches (overloads), remove the
+                    branches whose type is equivalent to an instance of the type of another branch
+                    with no more type variables: for instance,
+                    <tt>('a &amp; 'c -&gt; 'b &amp; 'c -&gt; ('a &amp; 'c, 'b &amp; 'c)) &amp; ('a -&gt; 'b -&gt; ('a, 'b))</tt>
+                    becomes <tt>'a -&gt; 'b -&gt; ('a, 'b)</tt>. This yields simpler types without loss of generality.</td>
+            </tr>
+            <tr>
+                <td>instantiate_single_polarity</td>
+                <td><tt>true</tt> | <tt>false</tt></td>
+                <td><tt>true</tt></td>
+                <td>As soon as an expression is typed, instantiate the type variables of its type
+                    that do not occur in the environment and occur only in output positions
+                    (resp. only in input positions) by <tt>empty</tt> (resp. <tt>any</tt>),
+                    in its type and in its typing derivation: for instance, <tt>fun x -&gt; 1</tt>
+                    gets the type <tt>any -&gt; 1</tt> instead of <tt>'x -&gt; 1</tt>.
+                    This yields simpler types for subexpressions, without loss of generality.
+                    Type variables of annotations are not affected.</td>
+            </tr>
         </table>
 
         <h2 id="debug">Debug commands</h2>

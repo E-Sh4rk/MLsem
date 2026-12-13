@@ -56,7 +56,7 @@ switch1: ∀'a,'b,'c,'d. (('c -> 'd) -> ~true -> any -> 'c -> 'd) & (('a -> 'b) 
 switch2: ∀'a,'b,'c,'d. (true -> ('a -> 'b) -> 'a -> any -> 'b) & (~true -> ('c -> 'd) -> any -> 'c -> 'd)
 typeof: (bool -> "Boolean") & (~(int | bool | char | [  ] | string | ()) -> "Object") & ([  ] | () -> "[]") & (string -> "String") & (char -> "Character") & (int -> "Number")
 typeof_patterns: (~(int | bool | char | [  ] | string | ()) -> "Object") & ([  ] | () -> "[]") & (string -> "String") & (char -> "Character") & (int -> "Number") & (bool -> "Boolean")
-land: (true -> true -> true) & (~true -> any -> false) & (any -> ~true -> false)
+land: (true -> true -> true) & (any -> ~true -> false) & (~true -> any -> false)
 lor: (~true -> ~true -> false) & (any -> true -> true) & (true -> any -> true)
 lnot: (~true -> true) & (true -> false)
 tautology: any -> any -> true
@@ -84,23 +84,23 @@ implicit1: (int -> int) & (~int -> 0)
 example2: int | string -> int
 implicit2: int | string -> int
 example3: any -> false | (~false, ~false)
-implicit3: ∀'a. ('a & false -> false) & ('a \ false -> ('a \ false, 'a \ false))
+implicit3: ∀'a. ('a \ false -> ('a \ false, 'a \ false)) & (false -> false)
 example4: any -> int | 'A' | string
-implicit4: ∀'a. ('a & string -> 'a & string) & ('a & int -> 'a & int) & ('a \ (int | string) -> 'A')
+implicit4: ∀'a. ('a & string -> 'a & string) & ('a & int -> 'a & int) & (~(int | string) -> 'A')
 example5: any -> any -> int
-implicit5: (~int -> any -> 0) & (int -> (~string -> 0) & (any -> int))
+implicit5: (~int -> any -> 0) & (any -> (~string -> 0) & (any -> int))
 example6_invalid: untypeable application
 File "tests/1_union_inter.ml", line 229, characters 26-34
 function: string -> int
 argument: int
 example6: (string -> any -> int) & (int -> string -> int)
-implicit6: (string -> any -> int) & (int -> string -> int)
+implicit6: (int | string -> string -> int) & (string -> any -> int)
 example7: any -> any -> int
-implicit7: (~int -> any -> 0) & (int -> (~string -> 0) & (any -> int))
+implicit7: (~int -> any -> 0) & (any -> (~string -> 0) & (any -> int))
 example8: any -> bool
 implicit8: (int | string -> true) & (~(int | string) -> false)
 example9: any -> int
-implicit9: (~(int | string) -> 0) & (any -> int)
+implicit9: (any -> int) & (~(int | string) -> 0)
 example10: tuple2 -> int
 implicit10: (tuple2 -> int) & ((~int, any) -> 7)
 example11: tuple2 -> No | int
@@ -189,7 +189,7 @@ expected: int
 given: any
 t_if: any -> any -> any
 t_seq: any -> any
-t_if_join: (true -> any -> any) & (~true -> any -> 0)
+t_if_join: (~true -> any -> 0) & (any -> any -> any)
 t_ann: any -> any -> any
 
 ===== Processing tests/3_records.ml =====
@@ -235,14 +235,15 @@ is_ref: (ref -> true) & (~ref -> false)
 is_not_ref: (~ref -> true) & (ref -> false)
 test_dict: ∀'a,'b. false | "key" | 'b -> (dict(false | "key" | 'b, 0 | 42 | 'a), 0 | 42 | 'a)
 filter_arr: ∀'a,'b,'c. ('b -> ~true) & ('a -> any) -> array('b | 'a) -> array('a \ 'b | 'c)
-test_arr: ∀'a,'b. bool | 'a -> array('a & int | 'b)
+test_arr: ∀'a,'b. bool | 'a -> array(~'a & bool | 'a & int | 'b)
+test_arr_mono: ∀'a,'b. bool | 'a -> array(~'a & bool | 'a & int | 'b)
 test_double_array: 42
 arr_dict_assign: ∀'a,'b. dict((0..1) | 'b, 'a) | array('a) -> ()
 nested: ∀'a. any -> 'a -> 'a
 swap: ∀'a,'b. ('b -> 'b -> dict('b, 'a) -> ()) & (int -> int -> array('a) -> ())
 mx: 42
 mut_invalid: untypeable coercion
-File "tests/4_imperative.ml", line 98, characters 8-12
+File "tests/4_imperative.ml", line 107, characters 8-12
 expected: int
 given: true
 mut_valid: int
@@ -255,12 +256,12 @@ mut_seq1: 42
 mut_seq2: Nil
 mut_dead_init: int
 mut_and_return: any -> int | false
-neg_and_pos: ∀'a. ('a & Nil -> 'a & Nil) & ('a & int -> (int, int))
+neg_and_pos: ∀'a. ('a & Nil -> 'a & Nil) & (int -> (int, int))
 neg_and_pos_ann: Nil | int -> Nil | (int, int)
 order: Nil | (Nil | int, Nil | int) -> Nil | int | (int, int)
 loop_tricky_narrowing: int -> (any, int)
 loop_invalid: untypeable assignment
-File "tests/4_imperative.ml", line 197, characters 4-14
+File "tests/4_imperative.ml", line 206, characters 4-14
 variable: x
 expected: int
 given: false
@@ -308,11 +309,11 @@ true
 [Message] File "tests/5_misc.ml", line 59, characters 0-17 Computation result
 true
 test: ∀'a. ('a, any) -> ('a, 'a)
-and_js: ∀'a,'b. ('a & truthy -> 'b -> 'b) & ('a & falsy -> any -> 'a & falsy)
+and_js: ∀'a,'b. ('a & falsy -> any -> 'a & falsy) & (truthy -> 'b -> 'b)
 not_js: (falsy -> 1) & (truthy -> 0)
-or_js: ∀'a,'b. ('a & falsy -> 'b -> 'b) & ('a & truthy -> any -> 'a & truthy)
+or_js: ∀'a,'b. ('a & truthy -> any -> 'a & truthy) & (falsy -> 'b -> 'b)
 identity_js: ∀'a. 'a -> 'a
-and_pair: ∀'a,'b. ('a & int & ~0 -> 'b -> ('b, int)) & ('a & falsy -> any -> 'a & falsy)
+and_pair: ∀'a,'b. ('a & falsy -> any -> 'a & falsy) & (int \ 0 -> 'b -> ('b, int))
 test_pair: (int \ 0, any) | (0, int) -> int
 ifthenelse: ∀'a,'b. (tt('a, 'b) -> tt('a, 'b)) & (ff('a, 'b) -> ff('a, 'b))
 test1_patterns: ∀'a. ('a, any) -> 'a
@@ -327,7 +328,7 @@ filter: ∀'a,'b. ('b -> ~true) & ('a -> any) -> [ ('b | 'a)* ] -> [ ('a \ 'b)* 
 filter2: ∀'a,'b. ('b -> ~true) & ('a -> any) -> [ ('b | 'a)* ] -> [ ('a \ 'b)* ]
 filter_noannot: ∀'a. (('a -> any) -> ([ 'a+ ] -> [ 'a* ]) & ([ 'a ] -> [ 'a? ]) & ([  ] -> [  ])) & (('a -> true) -> ([ 'a+ ] -> [ 'a+ ]) & ([  ] -> [  ])) & (('a -> ~true) -> [ 'a* ] -> [  ]) & (any -> [  ] -> [  ])
 filtermap: ∀'a,'b. (('b -> bool | (true, 'a), [ 'b* ]) -> [ ('b | 'a)* ]) & (('b -> false | (true, 'a), [ 'b* ]) -> [ 'a* ])
-member: ∀'a,'b. (('a, [ (~'a)+ ]) | ('b, [ (~'b) ]) | (any, [  ]) -> false) & ((any, [ any+ ]) -> bool)
+member: ∀'a. (('a, [ (~'a)+ ]) | (any, [  ]) -> false) & ((any, [ any+ ]) -> bool)
 call_f: ∀'a. objF('a) -> () | 'a
 deep_flatten: ∀'a. tree('a) -> [ ('a \ [ any* ])* ]
 eval: expr -> int
@@ -340,7 +341,8 @@ inference_test2: ∀'a. C('a) -> ('a, 'a, 'a)
 inference_test3: ∀'a. ('a, any) -> ('a, 'a, 'a)
 inference_test4: ∀`a. {  ;; `a } -> ({  ;; `a }, {  ;; `a }, {  ;; `a })
 inference_test5: ∀`a. C({  ;; `a }) -> ({  ;; `a }, {  ;; `a }, {  ;; `a })
-pair_alt: ∀'a,'b,'c. ('c & 'a -> 'c & 'b -> [ ('c & 'a) ('c & 'b) ]) & ('a -> 'b -> [ 'a 'b ])
+pair_alt: ∀'a,'b. 'a -> 'b -> [ 'a 'b ]
+[Warning] File "tests/5_misc.ml", line 243, characters 38-43 Unreachable code
 test_alt: (Nil -> Nil) & (() -> ()) & (char -> char) & (string -> string) & (bool -> bool) & (int -> int)
 fall: (Nil -> Nil) & (() -> ()) & (char -> char) & (string -> string) & (bool -> bool) & (int -> int)
 test_noalt: (char -> char) & (bool -> bool) & (string -> string) & (Nil -> Nil) & (() -> ()) & (int -> int)
