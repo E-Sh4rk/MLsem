@@ -31,7 +31,7 @@ let initial ?(direct_narrowing=true) ?(partition_narrowing=true) refinements e =
   let rec initial r (eid, e) =
     let open IAnnot in
     let left ann = Either.left ann in
-    let right ann = Either.right (Rid.create (), ann) in
+    let right ann = Either.right ann in
     let ann = match e with
     | Value ty -> Annot.AValue ty |> left
     | Var _ -> AVar (new_renaming ()) |> right
@@ -70,7 +70,7 @@ let initial ?(direct_narrowing=true) ?(partition_narrowing=true) refinements e =
     (* Format.printf "Refinements:@.%a@." REnv.pp refinement ; *)
     match ann with
     | Left a -> A (Annot.nc refinement a)
-    | Right (rid, ann) -> I { rid ; ann ; refinement }
+    | Right ann -> I { ann ; refinement }
   in
   initial r e
 
@@ -144,22 +144,22 @@ let instantiate_single_polarity tvars a ty =
 
 (* The substitutions required by a node *)
 type sols =
-| Sols of Rid.t * (Subst.t * Ty.t) list
+| Sols of (Subst.t * Ty.t) list
   (* By a node with a result (e.g. an application): each solution comes with the
      result it was computed for *)
 | Split of Subst.t list
   (* By a type-case, whose substitutions have no result *)
 
 let sols_substs ss =
-  match ss with Sols (_, l) -> List.map fst l | Split l -> l
+  match ss with Sols l -> List.map fst l | Split l -> l
 (* Each substitution, with what its branch is explored for *)
 let sols_branches ss =
   match ss with
-  | Sols (rid, l) -> l |> List.map (fun (s,t) -> (s, IAnnot.Res (rid, t)))
+  | Sols l -> l |> List.map (fun (s,t) -> (s, IAnnot.Res t))
   | Split l -> l |> List.map (fun s -> (s, IAnnot.NoRes))
 (* What the default branch is explored for *)
 let sols_default ss =
-  match ss with Sols (rid, _) -> IAnnot.Default rid | Split _ -> IAnnot.NoRes
+  match ss with Sols _ -> IAnnot.Default | Split _ -> IAnnot.NoRes
 
 (* Outcome of refining a node.
    - [Ok (a, ty)]: the sub-derivation [a] is complete and proves type [ty].
@@ -168,8 +168,8 @@ let sols_default ss =
      be applied. [a1] is the derivation to continue with in the branches where
      one of them is applied, [a2] the one for the default branch where none is;
      both are strictly more decided than the derivation given as input, which is
-     what makes the search terminate. [ss] also tells which node the
-     substitutions come from and the result each one was computed for, and [r]
+     what makes the search terminate. [ss] also tells whether the substitutions
+     come from a node with a result, and the result each one was computed for; [r]
      records the refinement of the environment under which the requirement
      arose — together they form the branches' coverage. *)
 type ('a,'b) result =
@@ -222,8 +222,8 @@ let rec seq (f : 'b -> 'c -> ('a,'b) result) (c : 'a->'b) (lst:('b*'c) list)
 let rec refine cache env annot (id, e) =
   match annot with
   | IAnnot.A a -> Ok (a, Checker.typeof env a (id, e))
-  | IAnnot.I { rid ; ann ; refinement } -> refine_ann refinement cache env (rid, ann) (id, e)
-and refine_ann r cache env (rid, annot) (id, e) =
+  | IAnnot.I { ann ; refinement } -> refine_ann refinement cache env ann (id, e)
+and refine_ann r cache env annot (id, e) =
   let open IAnnot in
   let log kind =
     let log =
@@ -235,8 +235,8 @@ and refine_ann r cache env (rid, annot) (id, e) =
   in
   let env = GREnv.refine_env env r in
   let retry_with a = refine cache env a (id, e) in
-  let with_res ss = Sols (rid, ss) in
-  let ic ann = I { rid ; ann ; refinement=r } in
+  let with_res ss = Sols ss in
+  let ic ann = I { ann ; refinement=r } in
   let ac ann = A (Annot.nc r ann) in
   let app res t1 t2 =
     let t1, t2 = GTy.lb t1, GTy.lb t2 in
@@ -331,12 +331,12 @@ and refine_ann r cache env (rid, annot) (id, e) =
     | Fail -> Fail
     | Subst (ss,a,a',r) -> Subst (ss,AIte(a,tau,a1,a2)|>ic,AIte(a',tau,a1,a2)|>ic,r)
     | Ok (a0, s) ->
-      begin match refine_b' cache env (rid, a1) e1 s tau with
+      begin match refine_b' cache env a1 e1 s tau with
       | Fail -> Fail
       | Subst (ss, a1, a1',r) ->
         Subst (ss, AIte(A a0,tau,a1,a2)|>ic, AIte(A a0,tau,a1',a2)|>ic,r)
       | Ok (a1,_) ->
-        begin match refine_b' cache env (rid, a2) e2 s (Ty.neg tau) with
+        begin match refine_b' cache env a2 e2 s (Ty.neg tau) with
         | Fail -> Fail
         | Subst (ss, a2, a2',r) ->
           let to_i = (function
@@ -471,42 +471,62 @@ and refine_ann r cache env (rid, annot) (id, e) =
     let explore dom coverage ann =
       let last0, p0 = !(cache.last_log), !(cache.progress) in
       cache.last_log := None ;
-      let dom = match coverage with
-        | Some (res, _) -> Domain.remove_competing res dom
-        | None -> dom in
-      let res = refine_opt' {cache with dom} env ann (id,e) in
+      let res = refine_opt' { cache with dom } env ann (id,e) in
       let last = !(cache.last_log) in
       cache.last_log := (match last with Some _ -> last | None -> last0) ;
       begin match res, last with
       | Fail, Some log ->
         let default = match coverage with
-          | Some ((IAnnot.NoRes | IAnnot.Default _), _) -> true | _ -> false in
+          | Some ((IAnnot.NoRes | IAnnot.Default), _) -> true | _ -> false in
         failed := (!(cache.progress) - p0, default, log)::!failed
       | _, _ -> ()
       end ;
       res
     in
-    let rec aux dom lst =
+    (* Whether a branch adds nothing, as the environment it covers already is:
+       - a branch of a type-case, by the branches already explored, of this
+         intersection or of the enclosing ones ([dom]);
+       - a solution of a node with a result, by the solutions of this node
+         already typed with a result at least as precise ([sols]);
+       - the default branch of such a node, by the solutions of this node
+         already typed.
+       Solutions are alternatives: one whose environment contains the one of
+       the branch only by subsumption may give a less precise result, so it
+       does not count. A branch whose environment is unsatisfiable is always
+       skipped. *)
+    let useless dom sols coverage =
+      let covered_by sols renv =
+        let sols = List.fold_left (fun d (_,r) -> Domain.add r d) Domain.empty sols in
+        Domain.covers ~refining:true sols renv
+      in
+      match coverage with
+      | None -> false
+      | Some (IAnnot.NoRes, renv) -> Domain.covers dom renv
+      | Some (IAnnot.Res ty, renv) ->
+        covered_by (sols |> List.filter (fun (ty',_) -> Ty.leq ty' ty)) renv
+      | Some (IAnnot.Default, renv) -> covered_by sols renv
+    in
+    let rec aux dom sols lst =
       match lst with
       | [] -> Either.left []
       | { coverage ; ann }::lst ->
-        let dom', useless =
-          match coverage with
-          | None -> dom, false
-          | Some cov -> Domain.add cov dom, Domain.covers dom cov
-        in
-        if useless then aux dom lst
+        if useless dom sols coverage then aux dom sols lst
         else
+          let dom', sols' = match coverage with
+            | Some (IAnnot.NoRes, renv) -> Domain.add renv dom, sols
+            | Some (IAnnot.Res ty, renv) -> dom, (ty, renv)::sols
+            | Some (IAnnot.Default, _) | None -> dom, sols
+          in
           begin match explore dom coverage ann with
-          | Fail when !Config.reexplore_failed_domains -> aux dom lst
-          | Fail -> aux dom' lst |> add_to_res None { coverage ; ann=None }
+          | Fail when !Config.reexplore_failed_domains -> aux dom sols lst
+          | Fail -> aux dom' sols' lst |> add_to_res None { coverage ; ann=None }
           | Subst (ss,a,a',r) ->
             let a, a' = { coverage ; ann=Some a }, { coverage ; ann=Some a' } in
             Either.right (ss,a::lst,a'::lst,r)
-          | Ok (a,_) -> aux dom' lst |> add_to_res (Some a) { coverage ; ann=Some (A a) }
+          | Ok (a,_) -> aux dom' sols' lst |> add_to_res (Some a) { coverage ; ann=Some (A a) }
           end
     in
-    begin match aux cache.dom lst with
+    begin match aux cache.dom [] lst with
     | Either.Left [] ->
       (* All the branches failed: the error reported is the one of the branch
          that went the furthest, preferring a non-default branch and then the
@@ -549,7 +569,7 @@ and refine' cache env annot e =
   | Fail -> Fail
   | Subst (ss, a1, a2, r) when sols_substs ss |> List.for_all subst_disjoint ->
     let default =
-      (* Don't add default branch if already covered (also important for error msg) *)
+      (* Don't add default branch if already covered *)
       if sols_substs ss |> List.exists Subst.is_identity
       then [] else [{ IAnnot.coverage=(Some (sols_default ss, r)) ; ann=Some a2 }]
     in
@@ -559,15 +579,15 @@ and refine' cache env annot e =
       { IAnnot.coverage=(Some coverage) ; ann }
       ) in
     let ann = IAnnot.AInter (branches@default) in
-    refine' cache env (IAnnot.I { rid = Rid.dummy ; ann ; refinement=GREnv.empty }) e
+    refine' cache env (IAnnot.I { ann ; refinement=GREnv.empty }) e
   | Subst (ss, a1, a2, r) -> Subst (ss, a1, a2, r)
 and refine_opt' cache env ann e =
   match ann with
   | None -> Fail
   | Some ann -> refine' cache env ann e
-and refine_b' cache env (rid, bannot) e s tau =
+and refine_b' cache env bannot e s tau =
   let with_no_res ss = Split (List.map fst ss) in
-  let retry_with bannot = refine_b' cache env (rid, bannot) e s tau in
+  let retry_with bannot = refine_b' cache env bannot e s tau in
   match bannot with
   | IAnnot.BMaybe annot ->
     let unsat = Checker.is_type_test_unsat ~tau s in

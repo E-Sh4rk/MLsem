@@ -84,18 +84,8 @@ module Annot = struct
   let nc renv a = { cache=None ; ann=a ; refinement=renv }
 end
 
-module Rid = struct
-  type t = int
-  let dummy = 0
-  let create =
-    let i = ref 0 in
-    fun () -> i := !i + 1 ; !i
-  let equal = Int.equal
-  let pp fmt i = Format.fprintf fmt "%i" i
-end
-
 module rec IAnnot : sig
-  type res = NoRes | Default of Rid.t | Res of Rid.t * Ty.t
+  type res = NoRes | Default | Res of Ty.t
   type coverage = res * REnv.t
   type branch = BMaybe of t | BType of t | BSkip
   and inter_branch = { coverage: coverage option ; ann: t option }
@@ -119,7 +109,7 @@ module rec IAnnot : sig
   | AInter of inter
   and t =
   | A of Annot.t
-  | I of { rid: Rid.t ; ann: a ; refinement: GREnv.t }
+  | I of { ann: a ; refinement: GREnv.t }
 
   val substitute : Subst.t -> t -> t
   val pp : Format.formatter -> t -> unit
@@ -127,7 +117,7 @@ module rec IAnnot : sig
   val pp_coverage : Format.formatter -> coverage -> unit
   val pp_res : Format.formatter -> res -> unit
 end = struct
-  type res = NoRes | Default of Rid.t | Res of Rid.t * Ty.t
+  type res = NoRes | Default | Res of Ty.t
   [@@deriving show]
   type coverage = res * REnv.t
   [@@deriving show]
@@ -158,7 +148,7 @@ end = struct
   [@@deriving show]
   and t =
   | A of Annot.t
-  | I of { rid: Rid.t ; ann: a ; refinement: GREnv.t }
+  | I of { ann: a ; refinement: GREnv.t }
   [@@deriving show]
 
   let substitute s =
@@ -183,8 +173,7 @@ end = struct
     and aux t =
       match t with
       | A a -> A (Annot.substitute s a)
-      | I t -> I { rid=t.rid ; ann=aux_ann t.ann ;
-        refinement=GREnv.substitute s t.refinement }
+      | I t -> I { ann=aux_ann t.ann ; refinement=GREnv.substitute s t.refinement }
     and aux_b b =
       match b with
       | BMaybe t -> BMaybe (aux t)
@@ -192,7 +181,7 @@ end = struct
       | BSkip -> BSkip
     and aux_ib { coverage ; ann } =
       let aux_coverage (o,renv) =
-        let o = match o with Res (rid,ty) -> Res (rid, Subst.apply s ty) | o -> o in
+        let o = match o with Res ty -> Res (Subst.apply s ty) | o -> o in
         let renv = REnv.substitute s renv in
         (o, renv)
       in
@@ -240,11 +229,11 @@ end = struct
 end
 
 module Domain = struct
-  type t = IAnnot.coverage list
+  type t = REnv.t list
   [@@deriving show]
 
   let empty = []
-  let add c t = c::t
+  let add renv t = renv::t
 
   let env_to_typ renv =
     let bindings = renv
@@ -253,42 +242,12 @@ module Domain = struct
     in
     Record.mk_open bindings
 
-  let more_specific res1 res2 =
-    let open IAnnot in
-    match res1, res2 with
-    | _, NoRes -> true
-    | NoRes, _ -> false
-    | (Default rid1 | Res (rid1,_)), Default rid2 -> Rid.equal rid1 rid2
-    | Default _, Res _ -> false
-    | Res (rid1,ty1), Res (rid2,ty2) ->
-      Rid.equal rid1 rid2 && Ty.leq ty1 ty2
-
-  let remove_competing res t =
-    match res with
-    | IAnnot.NoRes | IAnnot.Default _ -> t
-    | IAnnot.Res (rid, ty) ->
-      t |> List.filter (fun (res',_) -> match res' with
-        | IAnnot.Res (rid',ty') when Rid.equal rid rid' -> Ty.leq ty' ty
-        | _ -> true)
-
-  let covers t (res,renv) =
+  let covers ?(refining=false) t renv =
     let b = env_to_typ renv in
-    (* The branches of a node with a result (e.g. an application) are
-       alternative solutions: a branch whose environment only contains [b] by
-       subsumption (e.g. [x: 'x | 'y] for [x: 'x], after ['x := 'x | 'y]) may
-       give a less precise result, so only the branches that refine [b] are
-       considered. The branches of a type-case split the environment, sometimes
-       by instantiation (e.g. ['x := 0]): containing [b] suffices. *)
-    let refines = match res with
-      | IAnnot.NoRes -> fun _ -> true
-      | IAnnot.Default _ | IAnnot.Res _ -> fun renv' -> Ty.leq renv' b
-    in
     let a = t
-      |> List.filter (fun (res',_) -> more_specific res' res)
-      |> List.map (fun (_,renv) -> env_to_typ renv)
-      |> List.filter refines
+      |> List.map env_to_typ
+      |> (if refining then List.filter (fun a -> Ty.leq a b) else Fun.id)
       |> Ty.disj
     in
     Ty.diff b a |> !Config.normalization_fun |> Ty.is_empty
-    (* |> (fun res -> if res then Format.printf "%a covers %a@." Ty.pp a Ty.pp b ; res) *)
 end

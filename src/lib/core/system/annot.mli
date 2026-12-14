@@ -68,24 +68,14 @@ module Annot : sig
   val pp_a : Format.formatter -> a -> unit
 end
 
-(** Identifies the node a result type comes from, so that two results are only
-    compared when they constrain the same node. *)
-module Rid (* Result identifier *) : sig
-  type t
-  val dummy : t
-  val create : unit -> t
-  val equal : t -> t -> bool
-  val pp : Format.formatter -> t -> unit
-end
-
 (** An intermediate derivation, still containing undecided choices. *)
 module rec IAnnot : sig
-  type res = NoRes | Default of Rid.t | Res of Rid.t * Ty.t
+  type res = NoRes | Default | Res of Ty.t
   (** What a branch of an intersection was explored for:
-      - [Res (rid, ty)]: the result type [ty] of the node [rid] that produced
-        the branch, for one of its solutions (e.g. of an application);
-      - [Default rid]: the default branch of the node [rid], which assumes
-        nothing about its result;
+      - [Res ty]: one of the solutions of a node with a result (e.g. an
+        application), for which the node has type [ty];
+      - [Default]: the default branch of such a node, which assumes nothing
+        about its result;
       - [NoRes]: a branch of a node without result, such as a type-case, and
         its default branch. *)
 
@@ -122,7 +112,7 @@ module rec IAnnot : sig
   | AInter of inter
   and t =
   | A of Annot.t (** An already completed sub-derivation. *)
-  | I of { rid: Rid.t ; ann: a ; refinement: GREnv.t }
+  | I of { ann: a ; refinement: GREnv.t }
 
   val substitute : Subst.t -> t -> t
   val pp : Format.formatter -> t -> unit
@@ -160,8 +150,8 @@ and LazyIAnnot : sig
   val pp : Format.formatter -> t -> unit
 end
 
-(** The part of an expression's typing already covered by the branches of an
-    intersection, used to avoid exploring a branch that would add nothing.
+(** The environments already covered by the branches of intersections, used to
+    avoid exploring a branch that would add nothing.
 
     An environment refinement is compared by encoding it as an open record type
     — one field per constrained variable — which turns "is this refinement
@@ -169,26 +159,14 @@ end
 module Domain : sig
     type t
     val empty : t
-    val add : IAnnot.coverage -> t -> t
+    val add : REnv.t -> t -> t
 
-    val remove_competing : IAnnot.res -> t -> t
-    (** [remove_competing res t] removes from [t] the coverages explored for
-        another result at the same node that is not at least as precise as
-        [res]. These are alternatives competing with [res]: they must not be
-        used inside the branch explored for [res] (where they could cover a
-        default branch), as that would depend on the arbitrary order in which
-        the alternatives are explored. *)
-
-    val covers : t -> IAnnot.coverage -> bool
-    (** Whether the recorded coverages already subsume the given one, i.e.
-        whether every environment it applies to is handled by a branch already
-        explored for a result at least as precise. Results are only comparable
-        when they come from the same node (same {!Rid.t}): the default branch
-        of a node is subsumed by the branches of this node, and a branch with
-        no result by any branch. A branch of a node with a result ([Res] or
-        [Default]) is only subsumed by branches whose environment refines its
-        own: a branch that handles its environment by subsumption (e.g.
-        [x: 'x | 'y] for [x: 'x]) may give a less precise result. *)
+    val covers : ?refining:bool -> t -> REnv.t -> bool
+    (** [covers t renv]: whether the environments of [t] together contain
+        [renv], which is the case in particular when [renv] is unsatisfiable.
+        With [~refining:true], only the environments of [t] that refine [renv]
+        are considered: one that contains it only by subsumption (e.g.
+        [x: 'x | 'y] for [x: 'x]) does not count. *)
 
     val pp : Format.formatter -> t -> unit
 end

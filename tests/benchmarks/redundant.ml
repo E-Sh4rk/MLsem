@@ -51,10 +51,12 @@ let alt_proj r =
 (* ===== Competing alternatives ===== *)
 
 (* With a type-case on the parameter (here, from the pattern), the tallying
-   solutions are incomparable. The coverage of the branch explored first must
-   not make the default branches inside the other one considered covered
-   ([Annot.Domain.remove_competing]), otherwise the result depends on the order
-   of the solutions.
+   solutions are incomparable. The branch explored first must not make the
+   branches inside the other one considered covered: a solution is only covered
+   by solutions of its node with a result at least as precise, and only the
+   branches of type-cases are recorded for the nested intersections
+   ([Annot.Domain]). Otherwise the result depends on the order of the
+   solutions.
    Expected: ('a, 'b) -> { a : 'a ; b : 'b } *)
 let set_fields_inter_pat (x, y) = set_b (set_a {} x) y
 let set_fields_inter_ite p =
@@ -66,7 +68,8 @@ let set_fields_inter_ite p =
    with the type of [x], then [y <= 'x] is solved by ['x := 'x | 'y]. The
    environment of this branch contains the one of the default branch (where
    [set_b1] is not used) only by subsumption: it must not be considered to
-   cover it ([Annot.Domain.covers]), as it gives a less precise result.
+   cover it ([~refining] in [Annot.Domain.covers]), as it gives a less precise
+   result.
    Expected: 'a -> 'b -> { a : 'a ; b : 'b } *)
 let set_fields_curried x y =
   let ans = {} in
