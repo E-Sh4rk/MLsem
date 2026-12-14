@@ -13,8 +13,6 @@ let initial ?(direct_narrowing=true) ?(partition_narrowing=true) refinements e =
     fun dom ->
       let new_vars = MVarSet.diff dom (Subst.domain !s) in
       s := Subst.combine !s (TVOp.refresh ~kind:KInfer new_vars) ;
-      (* [s] is shared by all the branches of the derivation, in which the
-         variables to rename may differ: only those of [dom] must be renamed *)
       Subst.restrict dom !s
   in
   let new_result () = TVar.mk KInfer None |> TVar.typ in
@@ -23,54 +21,46 @@ let initial ?(direct_narrowing=true) ?(partition_narrowing=true) refinements e =
     | None -> TVar.mk KInfer (Variable.get_name v) |> TVar.typ |> GTy.mk
     | Some ty -> ty
   in
-  let r =
-    if partition_narrowing
-    then Refinement.Partitioner.from_refinements refinements
-    else Refinement.Partitioner.from_refinements (Refinement.Refinements.empty)
-  in
   let rec initial r (eid, e) =
     let open IAnnot in
-    let left ann = Either.left ann in
-    let right ann = Either.right ann in
-    let ann = match e with
-    | Value ty -> Annot.AValue ty |> left
-    | Var _ -> AVar (new_renaming ()) |> right
-    | Constructor (_,es) | GConstructor (_,es) -> AConstruct (List.map (initial r) es) |> right
-    | Lambda (dom, v, e) -> ALambda (new_param v dom, initial r e) |> right
-    | LambdaRec lst ->
-      ALambdaRec (lst |> List.map (fun (dom, v, e) -> new_param v dom, initial r e)) |> right
-    | Ite (e, tau, e1, e2) ->
-      AIte (initial r e, tau, BMaybe (initial r e1), BMaybe (initial r e2)) |> right
-    | App (e1, e2) -> AApp (initial r e1, initial r e2, new_result ()) |> right
-    | Operation (_, e) ->  AOp (new_renaming (), initial r e, new_result ()) |> right
-    | Projection (_, e) -> AProj (initial r e, new_result ()) |> right
-    | TypeCast (e, ty, _) -> ACast (ty, initial r e) |> right
-    | TypeCoerce (e, ty, _) -> ACoerce (ty, initial r e) |> right
-    | Alt (_,es) -> AAlt (false, List.map (fun e -> Some (initial r e)) es) |> right
-    | Let (suggs, v, e1, e2) ->
-      let a1 = initial r e1 in
-      if List.is_empty suggs
-      then
-        let a2 = initial r e2 in
-        ALet' (a1, MVarSet.empty, a2) |> right
-      else
-        let tys = Refinement.Partitioner.decomposition_for r v suggs in
-        (* Format.printf "Part for %a: %a@." Variable.pp v (Utils.pp_list Ty.pp) tys ; *)
-        let parts = tys |> List.map (fun ty -> ty, Some ((fun () ->
-            let r = Refinement.Partitioner.filter_compatible r v ty in
-            initial r e2
-          ) |> LazyIAnnot.mk_lazy)) in
-        ALet (a1, MVarSet.empty, parts) |> right
-    in
     let refinement =
       if direct_narrowing
       then Refinement.Refinements.get refinements eid
       else GREnv.empty
     in
-    (* Format.printf "Refinements:@.%a@." REnv.pp refinement ; *)
-    match ann with
-    | Left a -> A (Annot.nc refinement a)
-    | Right ann -> I { ann ; refinement }
+    let a ann = A (Annot.nc refinement ann) in
+    let ia ann = I { ann ; refinement } in
+    match e with
+    | Value ty -> Annot.AValue ty |> a
+    | Var _ -> AVar (new_renaming ()) |> ia
+    | Constructor (_,es) | GConstructor (_,es) -> AConstruct (List.map (initial r) es) |> ia
+    | Lambda (dom, v, e) -> ALambda (new_param v dom, initial r e) |> ia
+    | LambdaRec lst ->
+      ALambdaRec (lst |> List.map (fun (dom, v, e) -> new_param v dom, initial r e)) |> ia
+    | Ite (e, tau, e1, e2) ->
+      AIte (initial r e, tau, BMaybe (initial r e1), BMaybe (initial r e2)) |> ia
+    | App (e1, e2) -> AApp (initial r e1, initial r e2, new_result ()) |> ia
+    | Operation (_, e) ->  AOp (new_renaming (), initial r e, new_result ()) |> ia
+    | Projection (_, e) -> AProj (initial r e, new_result ()) |> ia
+    | TypeCast (e, ty, _) -> ACast (ty, initial r e) |> ia
+    | TypeCoerce (e, ty, _) -> ACoerce (ty, initial r e) |> ia
+    | Alt (_,es) -> AAlt (false, List.map (fun e -> Some (initial r e)) es) |> ia
+    | Let (suggs, v, e1, e2) ->
+      let a1 = initial r e1 in
+      if List.is_empty suggs
+      then ALet' (a1, MVarSet.empty, initial r e2) |> ia
+      else
+        let tys = Refinement.Partitioner.decomposition_for r v suggs in
+        (* Format.printf "Part for %a: %a@." Variable.pp v (Utils.pp_list Ty.pp) tys ; *)
+        let parts = tys |> List.map (fun ty -> ty, Some (
+            (fun () -> initial (Refinement.Partitioner.filter_compatible r v ty) e2)
+            |> LazyIAnnot.mk_lazy)) in
+        ALet (a1, MVarSet.empty, parts) |> ia
+  in
+  let r =
+    if partition_narrowing
+    then Refinement.Partitioner.from_refinements refinements
+    else Refinement.Partitioner.from_refinements (Refinement.Refinements.empty)
   in
   initial r e
 
