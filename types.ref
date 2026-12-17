@@ -374,3 +374,16 @@ even2: int -> bool
 odd2: int -> bool
 len2: ([ any+ ] -> int) & ([  ] -> 0)
 neg_true: ∀'a. ('a \ true -> 'a \ true) & (true -> false)
+
+===== Processing tests/7_redundant.ml =====
+set_fields_alt: ∀'a,'b,'c. ('c, 'b, 'a) -> { a : 'c ; c : 'a ; b : 'b }
+[Warning] File "tests/7_redundant.ml", line 30, characters 14-26 Unreachable code
+[Warning] File "tests/7_redundant.ml", line 29, characters 14-26 Unreachable code
+pair_alt_hom: ∀'a,'b,'c. (('b, 'c) -> [ 'b 'c ]) & (('a, 'a) -> [ 'a* ])
+set_field_proj: ∀'a. { x : 'a ..} -> { a : 'a }
+alt_proj: ∀'a,'b. { x : 'a ; y : 'b ..} -> { a : 'a ; b : 'b }
+[Warning] File "tests/7_redundant.ml", line 48, characters 14-28 Unreachable code
+set_fields_inter_pat: ∀'a,'b. ('b, 'a) -> { a : 'b ; b : 'a }
+set_fields_inter_ite: ∀'a,'b. (('b, 'a) -> { a : 'b ; b : 'a }) & (~tuple2 -> 0)
+set_fields_curried: ∀'a,'b. 'a -> 'b -> { a : 'a ; b : 'b }
+[Warning] File "tests/7_redundant.ml", line 77, characters 14-26 Unreachable code
