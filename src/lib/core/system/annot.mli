@@ -79,10 +79,12 @@ module rec IAnnot : sig
       - [NoRes]: a branch of a node without result, such as a type-case, and
         its default branch. *)
 
-  type coverage = res * REnv.t
+  type coverage = res * REnv.t * bool
   (** What a branch of an intersection covers: the result it was explored for,
-      and the refinement of the environment under which it was explored. Used to
-      skip branches subsumed by those already explored (cf. {!Domain}). *)
+      the refinement of the environment under which it was explored, and
+      whether this refinement narrows the one of the node that required the
+      substitution (cf. {!Domain.narrows}). Used to skip branches subsumed by
+      those already explored (cf. {!Domain}). *)
 
   type branch = BMaybe of t | BType of t | BSkip
   (** A branch of a typecase: [BMaybe] before it has been decided whether the
@@ -159,14 +161,24 @@ end
 module Domain : sig
     type t
     val empty : t
-    val add : REnv.t -> t -> t
+    val add : narrowing:bool -> REnv.t -> t -> t
+    (** [add ~narrowing renv t] records [renv], explored with a substitution
+        that narrows the environment iff [narrowing] (cf. {!narrows}). *)
 
-    val covers : ?refining:bool -> t -> REnv.t -> bool
+    val narrows : from:REnv.t -> REnv.t -> bool
+    (** [narrows ~from renv]: whether [renv] is contained in [from], i.e. whether
+        the substitution that turned [from] into [renv] only restricted the
+        values of the variables (e.g. ['x := 'x & t]), as opposed to widening
+        or correlating them (e.g. ['x := 'x | 'y]). *)
+
+    val covers : t -> REnv.t -> bool
     (** [covers t renv]: whether the environments of [t] together contain
         [renv], which is the case in particular when [renv] is unsatisfiable.
-        With [~refining:true], only the environments of [t] that refine [renv]
-        are considered: one that contains it only by subsumption (e.g.
-        [x: 'x | 'y] for [x: 'x]) does not count. *)
+        A narrowing environment counts for the part of [renv] it contains, as
+        its derivation restricted to that part is at least as precise as the
+        one [renv] would give. A non-narrowing one counts only if it is itself
+        contained in [renv]: it may contain [renv] only by subsumption (e.g.
+        [x: 'x | 'y] for [x: 'x]), and give a less precise result. *)
 
     val pp : Format.formatter -> t -> unit
 end

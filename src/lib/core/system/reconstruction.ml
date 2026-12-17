@@ -467,7 +467,7 @@ and refine_ann r cache env annot (id, e) =
       begin match res, last with
       | Fail, Some log ->
         let default = match coverage with
-          | Some ((IAnnot.NoRes | IAnnot.Default), _) -> true | _ -> false in
+          | Some ((IAnnot.NoRes | IAnnot.Default), _, _) -> true | _ -> false in
         failed := (!(cache.progress) - p0, default, log)::!failed
       | _, _ -> ()
       end ;
@@ -480,21 +480,24 @@ and refine_ann r cache env annot (id, e) =
          already typed with a result at least as precise ([sols]);
        - the default branch of such a node, by the solutions of this node
          already typed.
-       Solutions are alternatives: one whose environment contains the one of
-       the branch only by subsumption may give a less precise result, so it
-       does not count. A branch whose environment is unsatisfiable is always
-       skipped. *)
+       An environment explored with a substitution that narrows the one of
+       its node counts for the part of the branch it contains; one explored
+       with a substitution that widens or correlates variables counts only if
+       it is contained in the one of the branch, as it may contain it only by
+       subsumption and give a less precise result (cf. [Domain.covers]).
+       A branch whose environment is unsatisfiable is always skipped. *)
     let useless dom sols coverage =
       let covered_by sols renv =
-        let sols = List.fold_left (fun d (_,r) -> Domain.add r d) Domain.empty sols in
-        Domain.covers ~refining:true sols renv
+        let sols = List.fold_left
+          (fun d (_,r,narrowing) -> Domain.add ~narrowing r d) Domain.empty sols in
+        Domain.covers sols renv
       in
       match coverage with
       | None -> false
-      | Some (IAnnot.NoRes, renv) -> Domain.covers dom renv
-      | Some (IAnnot.Res ty, renv) ->
-        covered_by (sols |> List.filter (fun (ty',_) -> Ty.leq ty' ty)) renv
-      | Some (IAnnot.Default, renv) -> covered_by sols renv
+      | Some (IAnnot.NoRes, renv, _) -> Domain.covers dom renv
+      | Some (IAnnot.Res ty, renv, _) ->
+        covered_by (sols |> List.filter (fun (ty',_,_) -> Ty.leq ty' ty)) renv
+      | Some (IAnnot.Default, renv, _) -> covered_by sols renv
     in
     let rec aux dom sols lst =
       match lst with
@@ -503,9 +506,9 @@ and refine_ann r cache env annot (id, e) =
         if useless dom sols coverage then aux dom sols lst
         else
           let dom', sols' = match coverage with
-            | Some (IAnnot.NoRes, renv) -> Domain.add renv dom, sols
-            | Some (IAnnot.Res ty, renv) -> dom, (ty, renv)::sols
-            | Some (IAnnot.Default, _) | None -> dom, sols
+            | Some (IAnnot.NoRes, renv, narrowing) -> Domain.add ~narrowing renv dom, sols
+            | Some (IAnnot.Res ty, renv, narrowing) -> dom, (ty, renv, narrowing)::sols
+            | Some (IAnnot.Default, _, _) | None -> dom, sols
           in
           begin match explore dom coverage ann with
           | Fail when !Config.reexplore_failed_domains -> aux dom sols lst
@@ -561,11 +564,12 @@ and refine' cache env annot e =
     let default =
       (* Don't add default branch if already covered *)
       if sols_substs ss |> List.exists Subst.is_identity
-      then [] else [{ IAnnot.coverage=(Some (sols_default ss, r)) ; ann=Some a2 }]
+      then [] else [{ IAnnot.coverage=(Some (sols_default ss, r, true)) ; ann=Some a2 }]
     in
     let branches = sols_branches ss |> List.map (fun (s,res) ->
       let ann = Some (IAnnot.substitute s a1) in
-      let coverage = res, REnv.substitute s r in
+      let r' = REnv.substitute s r in
+      let coverage = res, r', Domain.narrows ~from:r r' in
       { IAnnot.coverage=(Some coverage) ; ann }
       ) in
     let ann = IAnnot.AInter (branches@default) in

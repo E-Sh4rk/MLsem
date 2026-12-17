@@ -86,7 +86,7 @@ end
 
 module rec IAnnot : sig
   type res = NoRes | Default | Res of Ty.t
-  type coverage = res * REnv.t
+  type coverage = res * REnv.t * bool
   type branch = BMaybe of t | BType of t | BSkip
   and inter_branch = { coverage: coverage option ; ann: t option }
   and inter = inter_branch list
@@ -119,7 +119,7 @@ module rec IAnnot : sig
 end = struct
   type res = NoRes | Default | Res of Ty.t
   [@@deriving show]
-  type coverage = res * REnv.t
+  type coverage = res * REnv.t * bool
   [@@deriving show]
   type branch = BMaybe of t | BType of t | BSkip
   [@@deriving show]
@@ -180,10 +180,10 @@ end = struct
       | BType t -> BType (aux t)
       | BSkip -> BSkip
     and aux_ib { coverage ; ann } =
-      let aux_coverage (o,renv) =
+      let aux_coverage (o,renv,narrowing) =
         let o = match o with Res ty -> Res (Subst.apply s ty) | o -> o in
         let renv = REnv.substitute s renv in
-        (o, renv)
+        (o, renv, narrowing)
       in
       let coverage = Option.map aux_coverage coverage in
       let ann = Option.map aux ann in
@@ -229,11 +229,11 @@ end = struct
 end
 
 module Domain = struct
-  type t = REnv.t list
+  type t = (REnv.t * bool) list
   [@@deriving show]
 
   let empty = []
-  let add renv t = renv::t
+  let add ~narrowing renv t = (renv, narrowing)::t
 
   let env_to_typ renv =
     let bindings = renv
@@ -242,11 +242,15 @@ module Domain = struct
     in
     Record.mk_open bindings
 
-  let covers ?(refining=false) t renv =
+  let narrows ~from renv =
+    Ty.leq (env_to_typ renv) (env_to_typ from)
+
+  let covers t renv =
     let b = env_to_typ renv in
     let a = t
-      |> List.map env_to_typ
-      |> (if refining then List.filter (fun a -> Ty.leq a b) else Fun.id)
+      |> List.filter_map (fun (a, narrowing) ->
+        let a = env_to_typ a in
+        if narrowing || Ty.leq a b then Some a else None)
       |> Ty.disj
     in
     Ty.diff b a |> !Config.normalization_fun |> Ty.is_empty
