@@ -35,8 +35,7 @@ let expr_to_ast t =
     | Enum e -> Constructor (Enum e, [])
     | Tag (t, e) -> Constructor (Tag t, [aux e])
     | TagProj (e, t) -> Projection (PiTag t, aux e)
-    | Suggest (v, tys, (id,e)) ->
-      add_suggs v tys ; aux_e id e
+    | Suggest _ -> assert false (* cf. [aux] *)
     | Lambda (x, a, e) ->
       let x' = MVariable.refresh MVariable.Immut x in
       let e = aux e |> rename_fv x x' in
@@ -64,7 +63,7 @@ let expr_to_ast t =
       Constructor (Rec (List.map fst lst, false), List.map snd lst |> List.map aux)
     | RecordUpdate (e, lbl, None) -> Operation (RecDel lbl, aux e)
     | RecordUpdate (e, lbl, Some e') ->
-      Operation (RecUpd lbl, (Eid.refresh id, Constructor (Tuple 2, [aux e ; aux e'])))
+      Operation (RecUpd lbl, (Eid.derive id, Constructor (Tuple 2, [aux e ; aux e'])))
     | RecordProj (e, str) -> Projection (PiField str, aux e)
     | TypeCast (e, gty, c) -> TypeCast (aux e, gty, c)
     | TypeCoerce (e, gty, c) -> TypeCoerce (aux e, gty, c)
@@ -85,6 +84,9 @@ let expr_to_ast t =
     | Return e -> Return (aux e)
     | Break | Continue -> Break
   and aux (id, e) =
-    (id, aux_e id e)
+    match e with
+    (* A suggestion is only a typing hint: the expression keeps its own id *)
+    | PAst.Suggest (v, tys, e) -> add_suggs v tys ; aux e
+    | e -> (id, aux_e id e)
   in
   aux t |> Mlsem_lang.Transform.transform

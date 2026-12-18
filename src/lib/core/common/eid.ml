@@ -30,6 +30,11 @@ let refresh parent =
     let eid = unique_id () in
     info.eq_class := Set.add eid !(info.eq_class) ;
     Hashtbl.add eid_infos eid info ; eid
+let derive parent =
+  if Int.equal parent dummy then dummy
+  else
+    let info = Hashtbl.find eid_infos parent in
+    mk info.loc info.show_notices
 let eq_class t = !((Hashtbl.find eid_infos t).eq_class)
 
 let loc eid = (Hashtbl.find eid_infos eid).loc

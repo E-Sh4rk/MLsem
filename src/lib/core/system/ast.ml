@@ -338,7 +338,7 @@ let coerce ?coercion_id ?(duplicate_arrows=false) ?(raise_on_failure=false) c ty
       | _ -> t
       with Exit -> if raise_on_failure then raise CoercionFailure else t
     in
-    let coercion_id = match coercion_id with None -> Eid.refresh vis | Some id -> id in
+    let coercion_id = match coercion_id with None -> Eid.derive vis | Some id -> id in
     coercion_id, TypeCoerce ((id,t), ty, c)
   in
   let vis = match coercion_id with Some id -> id | None -> fst t in

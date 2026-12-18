@@ -61,6 +61,20 @@ let optimize_dataflow e =
   let snapshots = ref VarSet.empty in
   let hole = Eid.dummy, Hole 0 in
   let fill e elt = fill_hole 0 elt e in
+  (* [aux] returns an expression together with the context of definitions it
+     must be evaluated in, whose hole is meant to be filled with that very
+     expression. A parent that wraps the expression before passing the context
+     up makes these definitions scope over more than the expression they were
+     created for: the nodes along the hole then denote different objects, and
+     must not keep their ids (cf. [Eid.derive]). *)
+  let rec hoist (id, e) =
+    match e with
+    | Hole _ -> (id, e)
+    | Let (tys, v, e1, e2) -> Eid.derive id, Let (tys, v, e1, hoist e2)
+    | Seq (e1, e2) -> Eid.derive id, Seq (e1, hoist e2)
+    | Declare (tys, v, e) -> Eid.derive id, Declare (tys, v, hoist e)
+    | _ -> assert false
+  in
   let norm env =
     let captured = VarSet.elements env.captured in
     { immut = List.fold_right VarMap.remove captured env.immut ;
@@ -124,7 +138,7 @@ let optimize_dataflow e =
   (* As [MAst] has no mutable [Let], the initialization is a [VarAssign]: this
      way, [clean_unused_assigns] can remove it when dead. *)
   let mut_declare eid tys v def =
-    let assign = Eid.refresh eid, VarAssign (v, def) in
+    let assign = Eid.derive eid, VarAssign (v, def) in
     let body = Eid.unique (), Seq (assign, hole) in
     Eid.unique (), Declare (tys, v, body)
   in
@@ -148,16 +162,16 @@ let optimize_dataflow e =
       env, hole, (id, Voidify e)
     | Ignore e ->
       let env, ctx, e = aux env e in
-      env, ctx, (id, Ignore e)
+      env, hoist ctx, (id, Ignore e)
     | Var v ->
       let env,ctx,v' = add_immut_alias (env,hole) v in
       env, ctx, (id, Var v')
     | Constructor (c, es) ->
       let env, ctx, es = aux_order (eval_order_of_constructor c) env es in
-      env, ctx, (id, Constructor (c, es))
+      env, hoist ctx, (id, Constructor (c, es))
     | GConstructor (c, es) ->
       let env, ctx, es = aux_order (eval_order_of_gconstructor c) env es in
-      env, ctx, (id, GConstructor (c, es))
+      env, hoist ctx, (id, GConstructor (c, es))
     | Lambda (tys, ty, v, e) ->
       let env' = { captured=env.captured ; partitions=env.partitions ;
                    mut=VarMap.empty ; immut=VarMap.empty } in
@@ -182,16 +196,16 @@ let optimize_dataflow e =
         List.fold_left (add_mut_alias (fst e2)) (env, hole) (narrowed_vars e2) in
       let (env1, e1), (env2, e2) = aux' env1 e1, aux' env2 e2 in
       let e1, e2 = fill ctx1 e1, fill ctx2 e2 in
-      merge_envs' env [env1 ; env2], ctx, (id, Ite (e, ty, e1, e2))
+      merge_envs' env [env1 ; env2], hoist ctx, (id, Ite (e, ty, e1, e2))
     | App (e1, e2) ->
       let env, ctx, es = aux_order !Config.app_eval_order env [e1;e2] in
-      env, ctx, (id, App (List.nth es 0, List.nth es 1))
+      env, hoist ctx, (id, App (List.nth es 0, List.nth es 1))
     | Operation (o, e) ->
       let env, ctx, e = aux env e in
-      env, ctx, (id, Operation (o, e))
+      env, hoist ctx, (id, Operation (o, e))
     | Projection (p, e) ->
       let env, ctx, e = aux env e in
-      env, ctx, (id, Projection (p, e))
+      env, hoist ctx, (id, Projection (p, e))
     | Declare (tys, v, e) ->
       let env = { env with partitions=VarMap.add v tys env.partitions } in
       let env, ctx, e = aux env e in
@@ -199,26 +213,24 @@ let optimize_dataflow e =
     | Let (tys, v, e1, e2) ->
       let env, ctx1, e1 = aux env e1 in
       let env, ctx2, e2 = aux env e2 in
-      env, fill ctx1 (id, Let (tys, v, e1, ctx2)), e2
+      env, fill (hoist ctx1) (id, Let (tys, v, e1, ctx2)), e2
     | TypeCast (e, ty, c) ->
       let env, ctx, e = aux env e in
-      env, ctx, (id, TypeCast (e, ty, c))
+      env, hoist ctx, (id, TypeCast (e, ty, c))
     | TypeCoerce (e, ty, c) ->
       let env, ctx, e = aux env e in
-      env, ctx, (id, TypeCoerce (e, ty, c))
+      env, hoist ctx, (id, TypeCoerce (e, ty, c))
     | VarAssign (v, e) ->
       let env, ctx, e = aux env e in
-      let env,ctx,vimmut = add_immut_def (env,ctx) v e in
+      let env,ctx,vimmut = add_immut_def (env,hoist ctx) v e in
       let vmuts = get_muts env v in
       let env,ctx = add_mut_alias id (env,ctx) v in
-      let e = Eid.refresh id, VarAssign (v, (Eid.unique (), Var vimmut)) in
-      let add_assign e v =
-        Eid.refresh id, Seq (
-          e,
-          (Eid.refresh id, VarAssign (v, (Eid.unique (), Var vimmut)))
-        )
-      in
-      env, ctx, List.fold_left add_assign e vmuts
+      (* The assignments of [v] and of its aliases are parts of the source
+         assignment; the node left in its place represents it. *)
+      let assign v = Eid.derive id, VarAssign (v, (Eid.unique (), Var vimmut)) in
+      let add_assign e v = Eid.derive id, Seq (e, assign v) in
+      let e = List.fold_left add_assign (assign v) vmuts in
+      env, ctx, (id, snd e)
     | Loop e ->
       let env = restrict_immut env (written_vars e) in
       let env, e = aux' env e in
@@ -226,7 +238,7 @@ let optimize_dataflow e =
     | Seq (e1, e2) ->
       let env, ctx1, e1 = aux env e1 in
       let env, ctx2, e2 = aux env e2 in
-      env, fill ctx1 (id, Seq (e1, ctx2)), e2
+      env, fill (hoist ctx1) (id, Seq (e1, ctx2)), e2
     | Try es ->
       let env, ctx, es = aux_parallel env es in
       env, ctx, (id, Try es)
@@ -328,7 +340,7 @@ let rec clean_unused_assigns e =
       let e, rv = aux cv rv e in (id, VarAssign (v, e)), rv
     | VarAssign (_, e) ->
       let e, rv = aux cv rv e in
-      (Eid.unique (), Ignore e), rv
+      (id, Ignore e), rv
     | Loop e ->
       let e, rv' = aux (VarSet.union cv rv) (read_vars e) e in
       (id, Loop e), VarSet.union rv rv'
@@ -464,9 +476,9 @@ let materialize_annot_obligations e =
   let obligation v e =
     match MVariable.kind v with
     | MVariable.AnnotMut gty when GTy.non_gradual gty ->
-      Eid.refresh (fst e), TypeCoerce (e, gty, SA.CheckStatic)
+      Eid.derive (fst e), TypeCoerce (e, gty, SA.CheckStatic)
     | MVariable.AnnotMut gty ->
-      let e = (Eid.refresh (fst e), TypeCoerce (e, GTy.ub gty |> GTy.mk, SA.CheckStatic)) in
+      let e = (Eid.derive (fst e), TypeCoerce (e, GTy.ub gty |> GTy.mk, SA.CheckStatic)) in
       Eid.unique (), TypeCoerce (e, gty, SA.NoCheck)
     | MVariable.Immut | MVariable.Mut -> e
   in

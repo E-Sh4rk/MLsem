@@ -90,7 +90,7 @@ let rec def_of_var_pat pat v e =
   | PConstructor (c, ps) ->
     let i = List.find_index (fun p -> vars_of_pat p |> VarSet.mem v) ps |> Option.get in
     def_of_var_pat (List.nth ps i) v
-      (Eid.refresh (fst e), Projection (proj_of_patconstr c i, e))
+      (Eid.derive (fst e), Projection (proj_of_patconstr c i, e))
 
 (* Encodes a pattern matching as a [let] binding the scrutinee, followed by a
    chain of typecases testing the successive patterns.
@@ -106,7 +106,7 @@ let rec def_of_var_pat pat v e =
    through [Normalize] so that the emptiness test uses the configured
    normalization, and its notices are disabled so the branch, which the user did
    not write, is never reported as unreachable code. *)
-let encode_pattern_matching e pats =
+let encode_pattern_matching id e pats =
   pats |> List.iter (fun (pat,_) -> check_pattern pat) ;
   let x = MVariable.create Immut None in
   let ts = pats |> List.map fst |> List.map type_of_pat in
@@ -131,12 +131,16 @@ let encode_pattern_matching e pats =
   let default = Eid.unique (), Constructor (SA.Normalize, [Eid.unique (), Var x]) in
   let default = default_eid, TypeCast (default, GTy.empty, CheckStatic) in
   let body = List.fold_left add_branch default pats in
+  (* The chain of typecases is the matching of [x]: it represents the pattern
+     matching (whose scrutinee is bound by the [let]), even when the [let] gets
+     floated out of its context (cf. [try_elim_ret], [Optimize]). *)
+  let body = if List.is_empty pats then body else Eid.refresh id, snd body in
   Let (ts, x, e, body)
 
 let eliminate_pattern_matching e =
   let aux (id,e) =
     let e = match e with
-    | PatMatch (e, pats) -> encode_pattern_matching e pats
+    | PatMatch (e, pats) -> encode_pattern_matching id e pats
     | e -> e
     in (id, e)
   in
@@ -150,14 +154,17 @@ let eliminate_if_while_break_return e =
     | Lambda (tys, ty, v, e) ->
       let block = Eid.unique (), Block (BFun, e) in
       id, Lambda (tys, ty, v, block)
+    (* The id of an [If] (resp. [While]) is kept by the node that denotes the
+       statement, the [Ignore] (resp. the [Loop]): the [Ite] inside denotes the
+       value of a branch (resp. of an iteration). *)
     | If (e,t,e1,e2) ->
       let e2 = match e2 with None -> Eid.unique (), Void | Some e2 -> e2 in
-      let body = id, Ite (e, t, e1, e2) in
-      Eid.unique (), Ignore body
+      let body = Eid.derive id, Ite (e, t, e1, e2) in
+      id, Ignore body
     | While (e,t,e1) ->
-      let body = id, Ite (e, t, e1, (Eid.unique (), Void)) in
+      let body = Eid.derive id, Ite (e, t, e1, (Eid.unique (), Void)) in
       let block = Eid.unique (), Block (BLoop, body) in
-      Eid.unique (), Loop block
+      id, Loop block
     | Break -> id, Ret (BLoop, None)
     | Return e -> id, Ret (BFun, Some e)
     | e -> id, e
@@ -207,6 +214,10 @@ let rec try_elim_ret ~keep_ret bid e =
   let rec aux (id,e) cont =
     let refresh_cont cont = refresh cont in
     let cont' e = fill cont e in
+    (* A node that receives the continuation in its tail now denotes the
+       continuation's value rather than its own: unless the continuation is
+       empty, it must not keep its id (cf. [Eid.derive]). *)
+    let tail_id id = match cont with _, Hole _ -> id | _ -> Eid.derive id in
     match e with
     (* Base cases *)
     | Hole _ | Void | Value _ | Var _ | Exc | Lambda _ | LambdaRec _ -> cont' (id,e)
@@ -226,9 +237,9 @@ let rec try_elim_ret ~keep_ret bid e =
          is always called at least once for non-ret expr *)
       (id, Voidify hole) |> cont' |> aux e
     | Ignore e -> (id, Ignore hole) |> cont' |> aux e
-    | Declare (tys, v, e) -> (id, Declare (tys, v, aux e cont))
+    | Declare (tys, v, e) -> (tail_id id, Declare (tys, v, aux e cont))
     | Let (tys, v, e1, e2) ->
-      (id, Let (tys, v, hole, aux e2 cont)) |> aux e1
+      (tail_id id, Let (tys, v, hole, aux e2 cont)) |> aux e1
     | TypeCast (e, tau, c) ->
       (id, TypeCast (hole, tau, c)) |> cont' |> aux e
     | TypeCoerce (e, ty, c) ->
@@ -238,14 +249,14 @@ let rec try_elim_ret ~keep_ret bid e =
       (id, Try (List.map aux' es)) |> cont'
     | Try es ->
       let conts = List.map (fun _ -> refresh_cont cont) es in 
-      (id, Try (List.map2 aux es conts))
+      (tail_id id, Try (List.map2 aux es conts))
     | Ite (e, tau, e1, e2) when not (has_eliminable_ret bid e1) && not (has_eliminable_ret bid e2) ->
       (* Do not duplicate the continuation if unnecessary *)
       (id, Ite (hole, tau, aux' e1, aux' e2)) |> cont' |> aux e
     | Ite (e, tau, e1, e2) ->
       let cont1, cont2 = refresh_cont cont, refresh_cont cont in
-      (id, Ite (hole, tau, aux e1 cont1, aux e2 cont2)) |> aux e
-    | Seq (e1,e2) -> (id, Seq (hole, aux e2 cont)) |> aux e1
+      (tail_id id, Ite (hole, tau, aux e1 cont1, aux e2 cont2)) |> aux e
+    | Seq (e1,e2) -> (tail_id id, Seq (hole, aux e2 cont)) |> aux e1
     | Ret (bid', e) when bid'=bid && keep_ret ->
       id, Ret (bid', Option.map aux_noret' e)
     | Ret (bid', None) when bid'=bid -> id, Exc
@@ -273,7 +284,7 @@ let elim_ret_args bid (id,e) =
     | (id, Ret (bid', Some e)) when bid'=bid ->
       let e = treat_rets e in
       let v = Lazy.force v in
-      Some (id, Seq ((Eid.refresh id, VarAssign (v, e)), (Eid.unique (), Exc)))
+      Some (id, Seq ((Eid.derive id, VarAssign (v, e)), (Eid.unique (), Exc)))
     | (id, Ret (bid', None)) when bid'=bid -> Some (id, Exc)
     | _ -> None
     in
@@ -283,9 +294,11 @@ let elim_ret_args bid (id,e) =
   if Lazy.is_val v
   then
     let v = Lazy.force v in
-    let body = Eid.refresh id, VarAssign (v, e) in
-    let body = Eid.refresh id, Seq ((Eid.unique (), Voidify body), (Eid.unique (), Var v)) in
-    Eid.refresh id, Declare ([], v, body)
+    (* These nodes denote the result of the block (returns included), not
+       the body [(id,e)], which keeps its id *)
+    let body = Eid.derive id, VarAssign (v, e) in
+    let body = Eid.derive id, Seq ((Eid.unique (), Voidify body), (Eid.unique (), Var v)) in
+    Eid.derive id, Declare ([], v, body)
   else e
 
 let clean_unreachable e =
@@ -338,7 +351,7 @@ let eliminate_cf t =
     | Let (tys, x, e1, e2) when MVariable.is_mutable x ->
       (* [MAst] has no mutable [Let]: the initialization is an assignment like
          any other, so that it can be removed when dead (cf. test [mut_dead_init]) *)
-      let assign = Eid.refresh id, MAst.VarAssign (x, aux e1) in
+      let assign = Eid.derive id, MAst.VarAssign (x, aux e1) in
       let body = Eid.refresh id, MAst.Seq (assign, aux e2) in
       MAst.Declare (tys, x, body)
     | Let (tys, x, e1, e2) -> MAst.Let (tys, x, aux e1, aux e2)

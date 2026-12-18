@@ -33,6 +33,20 @@ val refresh : t -> t
     is how a duplicated sub-expression keeps its diagnostics while getting the
     distinct ids the analyses require. Refreshed ids form an equivalence class,
     accessible by calling [eq_class].
+
+    The nodes of a class must all denote the same object, possibly typed in
+    different contexts: copies of an expression, or encodings that represent
+    it exactly (e.g. the [Meet] of the copies of a function, one per arrow of
+    its annotation). A node that only denotes a part of the object, or the
+    object under a cast or a coercion, must use {!derive} instead.
+    @raise Not_found if the argument was not produced by this module. *)
+
+val derive : t -> t
+(** Fresh id inheriting the location and the notice flag of its argument, but
+    not its equivalence class: for a node generated from an expression, that
+    should be blamed on it, but that does not denote the same object (e.g. the
+    expression under a cast, one of its components, or a binder scoping over
+    more than it did in the source). [derive dummy] is [dummy].
     @raise Not_found if the argument was not produced by this module. *)
 
 val eq_class : t -> Set.t

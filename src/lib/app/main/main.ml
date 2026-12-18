@@ -78,7 +78,7 @@ let infer var env e =
   ty, msg, visited, annot
 
 let type_check_with_sigs env (var,e,sigs,aty) =
-  let e, id = Transform.expr_to_ast e, Eid.refresh (fst e) in
+  let e, id = Transform.expr_to_ast e, Eid.derive (fst e) in
   let c = if !Config.allow_implicit_downcast then CheckStatic else Check in
   let es = sigs |> List.map (fun s ->
     (id, TypeCoerce (e, Signature.to_gty s, c)) |> push_coercions ~duplicate_arrows:true) in
