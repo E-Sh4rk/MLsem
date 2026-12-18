@@ -170,7 +170,10 @@ let to_expr benv env e =
         | TypeCoerce (e, ty, c) ->
             let gty = aux_gty ty in
             TypeCoerce (aux env e, gty, c)
-        | VarAssign (str, e) -> VarAssign (aux_var env str, aux env e)
+        | VarAssign (str, e) ->
+            let v = aux_var env str in
+            Variable.attach_assign_location v (Position.position str) ;
+            VarAssign (v, aux env e)
         | PatMatch (e, pats) ->
             PatMatch (aux env e, List.map (aux_pat pos env) pats)
         | Cond (e, t, e1, e2) ->

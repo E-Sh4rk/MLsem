@@ -462,7 +462,7 @@ let highlights uri (pos : Lsp.Types.Position.t) :
           e.typings.occs
           |> List.filter (fun (o' : Typings.occ) -> o'.var = o.var)
           |> List.map (fun (o : Typings.occ) ->
-            (lsp_range e (o.v_start, o.v_end), if o.binder then `Write else `Read) )
+            (lsp_range e (o.v_start, o.v_end), if o.write then `Write else `Read) )
       | Some (d, tvar), _ ->
           let occs =
             d.tvar_occs

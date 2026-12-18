@@ -53,6 +53,15 @@ val eq_class : t -> Set.t
 (** Equivalence class of an id (cf. [refresh]).
     @raise Not_found if the id was not produced by this module. *)
 
+val representant : t -> t
+(** The id the equivalence class of its argument was created with, the others
+    being obtained from it by [refresh]. For the class of a source expression,
+    it is the id given to that expression by the parser; a class created for
+    generated code (cf. [unique], [generated_with_pos], [derive]) has no
+    source expression, and its representant is generated too.
+    [representant dummy] is [dummy].
+    @raise Not_found if the id was not produced by this module. *)
+
 val loc : t -> Position.t
 (** @raise Not_found if the id was not produced by this module. *)
 

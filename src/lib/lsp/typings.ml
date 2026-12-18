@@ -88,13 +88,15 @@ type call = {
   group: int;
 }
 
-(* Where a variable is bound or used, for highlighting its occurrences. [var]
-   identifies the variable within the document. *)
+(* Where a variable is bound, assigned or used, for highlighting its
+   occurrences. [var] identifies the variable of the source within the
+   document (cf. [Variable.representant]). [write] is for a binder or an
+   assignment. *)
 type occ = {
   v_start: int;
   v_end: int;
   var: int;
-  binder: bool;
+  write: bool;
 }
 
 (* A change of a callee's [val] lines for a call to it that fails:
@@ -248,7 +250,10 @@ let create program =
 (* A node is typed once per derivation, and some several times in one. *)
 let finish ctx = {ctx.acc with occs = List.sort_uniq compare ctx.occs}
 
+(* The copies of a variable made by the transformations (e.g. the snapshots of
+   a mutable variable) are occurrences of the same variable of the source. *)
 let var_id ctx v =
+  let v = Variable.representant v in
   match List.find_opt (fun (v', _) -> Variable.equal v v') ctx.var_ids with
   | Some (_, i) -> i
   | None ->
@@ -256,8 +261,15 @@ let var_id ctx v =
       ctx.var_ids <- (v, i) :: ctx.var_ids ;
       i
 
-let occ ctx ~binder v (v_start, v_end) =
-  ctx.occs <- {v_start; v_end; var = var_id ctx v; binder} :: ctx.occs
+let occ ctx ~write v (v_start, v_end) =
+  ctx.occs <- {v_start; v_end; var = var_id ctx v; write} :: ctx.occs
+
+(* The assignments to a variable are occurrences too, but they are not in the
+   checked expression: a mutable variable is turned into the successive
+   values it is assigned. *)
+let assign_occs ctx v =
+  Variable.get_assign_locations v
+  |> List.iter (fun pos -> Option.iter (occ ctx ~write:true v) (range pos))
 
 let tvar_id ctx v =
   match List.find_opt (fun (v', _) -> TVar.equal v v') ctx.tvar_ids with
@@ -800,15 +812,17 @@ let add ctx envs (b : Main.inferred) =
     Annotations.typings d
     |> List.iter (function
       | Annotations.Use (pos, v, ty) ->
+          assign_occs ctx v ;
           Option.iter
             (fun r ->
                note v r d.sig_index ty ;
                mark r ty ;
-               occ ctx ~binder:false v r ;
+               occ ctx ~write:false v r ;
                (* The binder of a variable from another definition. *)
-               Option.iter (occ ctx ~binder:true v) (binder_range v) )
+               Option.iter (occ ctx ~write:true v) (binder_range v) )
             (use_range ctx pos)
       | Binder (v, ty) when not (Variable.equal v b.var) ->
+          assign_occs ctx v ;
           Option.iter
             (fun r ->
                (* The binder of a recursive group's component for [b] is a
@@ -817,7 +831,7 @@ let add ctx envs (b : Main.inferred) =
                if Some r <> binder_range b.var then begin
                  note v r d.sig_index ty ; mark r ty
                end ;
-               occ ctx ~binder:true v r )
+               occ ctx ~write:true v r )
             (binder_range v)
       | Binder _ -> ()
       | Call {pos; callee; args; result} -> (
@@ -915,7 +929,8 @@ let add ctx envs (b : Main.inferred) =
   let hovers =
     match (binder_range b.var, Variable.get_name b.var) with
     | Some (h_start, h_end), Some name ->
-        occ ctx ~binder:true b.var (h_start, h_end) ;
+        occ ctx ~write:true b.var (h_start, h_end) ;
+        assign_occs ctx b.var ;
         {h_start; h_end; body = Type (name ^ " : " ^ Main.display envs b.ty)} :: hovers
     | _ -> hovers
   in

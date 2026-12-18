@@ -1,10 +1,15 @@
 module Variable = struct
 
-  type data = { name:string option ; pos:Position.t ; name_pos:Position.t ;
-                sig_pos:Position.t list }
+  type t = int
+
+  (* The copies of a variable (cf. [refresh]) share its record, so that what is
+     attached to one of them is attached to all. [origin] is the variable the
+     record was created for. *)
+  type data = { name:string option ; mutable pos:Position.t ;
+                mutable name_pos:Position.t ; mutable sig_pos:Position.t list ;
+                mutable assign_pos:Position.t list ; origin:t }
   let data : (int, data) Hashtbl.t = Hashtbl.create 100
 
-  type t = int
   let compare = Int.compare
   let equal = Int.equal
 
@@ -17,7 +22,8 @@ module Variable = struct
   let create display_name =
     let id = next_id () in
     Hashtbl.add data id { name=display_name ; pos=Position.dummy ;
-                          name_pos=Position.dummy ; sig_pos=[] } ;
+                          name_pos=Position.dummy ; sig_pos=[] ; assign_pos=[] ;
+                          origin=id } ;
     id
 
   let refresh id =
@@ -26,26 +32,26 @@ module Variable = struct
     Hashtbl.add data id v ;
     id
 
-  let attach_location id loc =
-    let v = Hashtbl.find data id in
-    Hashtbl.replace data id { v with pos=loc }
+  let representant id = (Hashtbl.find data id).origin
+
+  let attach_location id loc = (Hashtbl.find data id).pos <- loc
+  let get_location id = (Hashtbl.find data id).pos
+
+  let attach_name_location id loc = (Hashtbl.find data id).name_pos <- loc
+  let get_name_location id = (Hashtbl.find data id).name_pos
 
   let attach_sig_location id loc =
     let v = Hashtbl.find data id in
-    Hashtbl.replace data id { v with sig_pos=loc::v.sig_pos }
-
-  let get_location id = (Hashtbl.find data id).pos
-
-  let attach_name_location id loc =
-    let v = Hashtbl.find data id in
-    Hashtbl.replace data id { v with name_pos=loc }
-
-  let get_name_location id = (Hashtbl.find data id).name_pos
-
+    v.sig_pos <- loc::v.sig_pos
   let get_sig_locations id = (Hashtbl.find data id).sig_pos
 
+  let attach_assign_location id loc =
+    let v = Hashtbl.find data id in
+    v.assign_pos <- loc::v.assign_pos
+  let get_assign_locations id = (Hashtbl.find data id).assign_pos
+
   let get_name id = (Hashtbl.find data id).name
-    
+
   let show t =
     match get_name t with
     | None -> string_of_int t

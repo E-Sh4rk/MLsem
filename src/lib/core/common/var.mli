@@ -17,9 +17,23 @@ module Variable : sig
   (** Fresh variable with an optional display name, no location. *)
 
   val refresh : t -> t
-  (** Fresh variable with the same display name and locations as its argument.
-      The result is a {e distinct} variable that {!pp} prints identically — use
-      {!pp_uniq} to tell copies apart. *)
+  (** Fresh copy of a variable. The result is a {e distinct} variable that
+      {!pp} prints identically — use {!pp_uniq} to tell copies apart. It
+      stands for the same variable of the source program (cf.
+      {!representant}): a parameter renamed by a transformation, or a snapshot
+      of a mutable variable at some program point. Accordingly, the copies of
+      a variable share its display name and locations: the [attach_*]
+      functions below apply to all of them, whichever is given. A variable
+      that is not the same object (e.g. one standing for a part of it) must be
+      obtained by {!create}. *)
+
+  val representant : t -> t
+  (** The variable its argument was obtained from by {!refresh}, transitively
+      (the variable itself if it was obtained by {!create}). Copies of a same
+      variable have the same representant. For a variable of the source
+      program, it is the one created for it by the parser; a variable created
+      by a transformation has no source counterpart, and no location
+      ({!get_location} is {!Position.dummy}). *)
 
   val attach_location : t -> Position.t -> unit
   (** Sets the definition site of the variable (there is only one). *)
@@ -39,6 +53,12 @@ module Variable : sig
   (** {!Position.dummy} if no name location was attached. *)
 
   val get_sig_locations : t -> Position.t list
+
+  val attach_assign_location : t -> Position.t -> unit
+  (** Adds the location of the name of the variable in an assignment to it
+      ([x := e]). *)
+
+  val get_assign_locations : t -> Position.t list
   val get_name : t -> string option
 
   val pp : Format.formatter -> t -> unit
